@@ -1,8 +1,8 @@
-"""Persistent Settings screen for JobRadar (Role defaults, pagination, daily scan time)."""
+"""Responsive Settings screen wrapped in QScrollArea with comfortable max-width container."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTime, Signal
+from PySide6.QtCore import Qt, QTime, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QTimeEdit,
     QVBoxLayout,
     QWidget,
@@ -28,7 +29,7 @@ PAGE_CHOICES = [
 
 
 class SettingsWidget(QWidget):
-    """Configures default scan role, max pages, daily scan schedule, and shows MySQL info."""
+    """Scrollable, max-width capped settings form for comfortable reading on any screen width."""
 
     settings_saved = Signal(dict)
 
@@ -38,21 +39,35 @@ class SettingsWidget(QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(20, 16, 20, 16)
+        content_layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
+        # Comfortable max-width container (prevents stretched fields on ultrawide monitors)
+        inner = QWidget()
+        inner.setMaximumWidth(720)
+        root = QVBoxLayout(inner)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(14)
 
         title = QLabel("Cài đặt JobRadar")
-        title.setStyleSheet("font-size: 18px; font-weight: 700; color: #1F4E78;")
+        title.setObjectName("pageTitle")
         root.addWidget(title)
 
-        # Form Card
         card = QFrame()
         card.setObjectName("settingsCard")
-        card.setFrameShape(QFrame.Shape.StyledPanel)
         form = QFormLayout(card)
-        form.setContentsMargins(16, 16, 16, 16)
+        form.setContentsMargins(18, 16, 18, 16)
         form.setSpacing(12)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self.cmb_default_role = QComboBox()
         self.cmb_default_role.addItem("Tất cả 8 Role")
@@ -76,7 +91,6 @@ class SettingsWidget(QWidget):
 
         root.addWidget(card)
 
-        # Save row
         btn_row = QHBoxLayout()
         self.btn_save = QPushButton("Lưu cài đặt")
         self.btn_save.setObjectName("primaryButton")
@@ -84,32 +98,33 @@ class SettingsWidget(QWidget):
         btn_row.addWidget(self.btn_save)
 
         self.lbl_saved = QLabel("")
-        self.lbl_saved.setStyleSheet("color: #2F855A; font-weight: 600;")
+        self.lbl_saved.setObjectName("successText")
         btn_row.addWidget(self.lbl_saved)
         btn_row.addStretch(1)
         root.addLayout(btn_row)
 
-        # Read-only MySQL connection info
         db_card = QFrame()
         db_card.setObjectName("settingsCard")
-        db_card.setFrameShape(QFrame.Shape.StyledPanel)
         db_layout = QVBoxLayout(db_card)
-        db_layout.setContentsMargins(16, 12, 16, 12)
+        db_layout.setContentsMargins(18, 14, 18, 14)
+        db_layout.setSpacing(6)
         db_title = QLabel("Kết nối MySQL 8.0 (đọc từ file .env)")
-        db_title.setStyleSheet("font-weight: 700; color: #2D3748;")
+        db_title.setObjectName("sectionTitle")
         db_layout.addWidget(db_title)
 
         cfg = self.db.config
         db_info = QLabel(
-            f"Host: {cfg.host}:{cfg.port}  |  Database: {cfg.database}  |  User: {cfg.user}\n"
-            f"Lưu ý: Mật khẩu được bảo mật trong file .env (không hiển thị trên giao diện và không commit lên Git)."
+            f"Host: {cfg.host}:{cfg.port}  •  Database: {cfg.database}  •  User: {cfg.user}\n"
+            f"Mật khẩu được bảo mật trong file .env (không hiển thị trên UI và không commit lên Git)."
         )
-        db_info.setStyleSheet("color: #4A5568; font-size: 12px;")
+        db_info.setObjectName("statusText")
         db_info.setWordWrap(True)
         db_layout.addWidget(db_info)
         root.addWidget(db_card)
 
-        root.addStretch(1)
+        content_layout.addWidget(inner)
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
 
     def load_settings(self) -> None:
         try:
@@ -148,5 +163,5 @@ class SettingsWidget(QWidget):
             QMessageBox.critical(self, "Lỗi lưu cài đặt", str(exc))
             return
 
-        self.lbl_saved.setText("Đã lưu cài đặt thành công!")
+        self.lbl_saved.setText("✓ Đã lưu cài đặt thành công!")
         self.settings_saved.emit(payload)

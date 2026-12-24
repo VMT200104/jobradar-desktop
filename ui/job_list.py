@@ -1,4 +1,4 @@
-"""Split-View Job List screen: Scan controls, 6 filters + time range, table, detail panel, Excel export."""
+"""Responsive Split-View Job List screen with FlowLayout bars and adaptive Splitter."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -32,6 +34,7 @@ from core.roles import ROLE_NAMES
 from core.sources.base import list_registered_sources
 from ui.job_detail import JobDetailPanel
 from ui.scan_worker import ScanWorker
+from ui.widgets import FlowLayout, make_labeled_field
 
 LEVEL_OPTIONS = ["Tất cả", "Intern/Fresher", "Junior", "Middle", "Senior", "Lead/Manager", "Not specified"]
 WORK_MODE_OPTIONS = ["Tất cả", "Hybrid", "At office", "Remote"]
@@ -51,9 +54,12 @@ PAGE_OPTIONS = [
     ("3 trang (~60 job)", 3),
 ]
 
+SPLIT_BREAKPOINT_PX = 960
+COMPACT_TABLE_BREAKPOINT_PX = 560
+
 
 class JobListWidget(QWidget):
-    """Main Split-View workspace for scanning, filtering, inspecting, and exporting IT jobs."""
+    """Responsive workspace: FlowLayout scan/filter bars + adaptive Horizontal/Vertical Split-View."""
 
     data_changed = Signal()
     application_toggled = Signal(int, bool)  # job_id, is_applied
@@ -67,76 +73,92 @@ class JobListWidget(QWidget):
         self._source_checkboxes: dict[str, QCheckBox] = {}
         self._updating_table = False
         self._build_ui()
+        self._setup_shortcuts()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
-        # --- Row 1: Scan Control Bar ---
+        # --- Row 1: Wrapping Scan Control Bar ---
         scan_frame = QFrame()
         scan_frame.setObjectName("scanBar")
-        scan_frame.setFrameShape(QFrame.Shape.StyledPanel)
-        scan_layout = QHBoxLayout(scan_frame)
-        scan_layout.setContentsMargins(10, 6, 10, 6)
-        scan_layout.setSpacing(10)
+        scan_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        scan_flow = FlowLayout(scan_frame, margin=10, h_spacing=12, v_spacing=8)
 
-        scan_layout.addWidget(QLabel("Nguồn:"))
+        sources_group = QWidget()
+        sources_group.setObjectName("transparentWrap")
+        src_row = QHBoxLayout(sources_group)
+        src_row.setContentsMargins(0, 0, 0, 0)
+        src_row.setSpacing(8)
+        src_lbl = QLabel("Nguồn:")
+        src_lbl.setObjectName("fieldLabel")
+        src_row.addWidget(src_lbl)
         for source_id, display_name in list_registered_sources():
             cb = QCheckBox(display_name)
             cb.setChecked(source_id == "itviec")
             self._source_checkboxes[source_id] = cb
-            scan_layout.addWidget(cb)
+            src_row.addWidget(cb)
+        scan_flow.addWidget(sources_group)
 
-        scan_layout.addWidget(QLabel("Role quét:"))
         self.cmb_scan_role = QComboBox()
         self.cmb_scan_role.addItem("Tất cả 8 Role")
         self.cmb_scan_role.addItems(ROLE_NAMES)
         self.cmb_scan_role.setCurrentText("QA/QC")
-        scan_layout.addWidget(self.cmb_scan_role)
+        scan_flow.addWidget(make_labeled_field("Role quét:", self.cmb_scan_role))
 
-        scan_layout.addWidget(QLabel("Số trang:"))
         self.cmb_scan_pages = QComboBox()
         for label, val in PAGE_OPTIONS:
             self.cmb_scan_pages.addItem(label, val)
-        scan_layout.addWidget(self.cmb_scan_pages)
+        scan_flow.addWidget(make_labeled_field("Số trang:", self.cmb_scan_pages))
 
         self.btn_scan = QPushButton("Quét ngay")
         self.btn_scan.setObjectName("primaryButton")
+        self.btn_scan.setAccessibleName("Bắt đầu quét job IT tại TP.HCM")
         self.btn_scan.clicked.connect(self.start_scan)
-        scan_layout.addWidget(self.btn_scan)
+        scan_flow.addWidget(self.btn_scan)
 
         self.btn_cancel = QPushButton("Hủy")
+        self.btn_cancel.setAccessibleName("Hủy tiến trình quét đang chạy")
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self.cancel_scan)
-        scan_layout.addWidget(self.btn_cancel)
+        scan_flow.addWidget(self.btn_cancel)
 
         self.btn_export = QPushButton("Xuất Excel")
+        self.btn_export.setAccessibleName("Xuất danh sách job đang lọc ra file Excel")
         self.btn_export.clicked.connect(self.export_filtered_jobs)
-        scan_layout.addWidget(self.btn_export)
+        scan_flow.addWidget(self.btn_export)
 
-        scan_layout.addStretch(1)
+        self.btn_toggle_filters = QPushButton("Bộ lọc ▾")
+        self.btn_toggle_filters.setCheckable(True)
+        self.btn_toggle_filters.setChecked(True)
+        self.btn_toggle_filters.setAccessibleName("Ẩn hoặc hiện thanh bộ lọc")
+        self.btn_toggle_filters.toggled.connect(self._toggle_filter_bar)
+        scan_flow.addWidget(self.btn_toggle_filters)
+
         root.addWidget(scan_frame)
 
         # Progress bar & status
         status_row = QHBoxLayout()
+        status_row.setSpacing(10)
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setMaximumHeight(12)
+        self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setVisible(False)
-        status_row.addWidget(self.progress_bar, stretch=1)
+        status_row.addWidget(self.progress_bar)
 
         self.lbl_status = QLabel("Sẵn sàng.")
-        self.lbl_status.setStyleSheet("color: #4A5568; font-size: 12px;")
-        status_row.addWidget(self.lbl_status, stretch=2)
+        self.lbl_status.setObjectName("statusText")
+        self.lbl_status.setWordWrap(True)
+        status_row.addWidget(self.lbl_status, stretch=1)
         root.addLayout(status_row)
 
-        # --- Row 2: 6 Filters + Time Window ---
-        filter_frame = QFrame()
-        filter_frame.setObjectName("filterBar")
-        filter_layout = QHBoxLayout(filter_frame)
-        filter_layout.setContentsMargins(6, 4, 6, 4)
-        filter_layout.setSpacing(8)
+        # --- Row 2: Wrapping 6 Filters + Time Window (collapsible on compact screens) ---
+        self.filter_frame = QFrame()
+        self.filter_frame.setObjectName("filterBar")
+        self.filter_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        filter_flow = FlowLayout(self.filter_frame, margin=8, h_spacing=10, v_spacing=8)
 
         self.cmb_filter_source = QComboBox()
         self.cmb_filter_source.addItem("Tất cả")
@@ -168,7 +190,9 @@ class JobListWidget(QWidget):
         self.cmb_filter_days.currentIndexChanged.connect(self.refresh_jobs)
 
         self.txt_filter_skill = QLineEdit()
-        self.txt_filter_skill.setPlaceholderText("Tìm kỹ năng / tiêu đề / công ty (VD: Playwright, SQL)...")
+        self.txt_filter_skill.setMinimumWidth(220)
+        self.txt_filter_skill.setPlaceholderText("Tìm kỹ năng / tiêu đề / công ty (Ctrl+F)...")
+        self.txt_filter_skill.setClearButtonEnabled(True)
         self.txt_filter_skill.returnPressed.connect(self.refresh_jobs)
         self.txt_filter_skill.textChanged.connect(self.refresh_jobs)
 
@@ -183,35 +207,37 @@ class JobListWidget(QWidget):
             ("Ứng tuyển:", self.cmb_filter_applied),
             ("Thời gian:", self.cmb_filter_days),
         ):
-            filter_layout.addWidget(QLabel(lbl))
-            filter_layout.addWidget(widget)
+            filter_flow.addWidget(make_labeled_field(lbl, widget))
 
-        filter_layout.addWidget(self.txt_filter_skill, stretch=1)
-        filter_layout.addWidget(self.btn_clear_filters)
-        root.addWidget(filter_frame)
+        filter_flow.addWidget(self.txt_filter_skill)
+        filter_flow.addWidget(self.btn_clear_filters)
+        root.addWidget(self.filter_frame)
 
-        # --- Row 3: Split-View (Left Table + Right Detail Panel) ---
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        # --- Row 3: Adaptive Split-View (Horizontal wide / Vertical compact) ---
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
 
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ["Đã nộp", "Nguồn", "Tiêu đề", "Công ty", "Role", "Kinh nghiệm", "Hình thức", "Đăng"]
+            ["Nộp", "Nguồn", "Tiêu đề", "Công ty", "Role", "Kinh nghiệm", "Hình thức", "Đăng"]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.setMinimumWidth(300)
+
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
-        self.table.setColumnWidth(0, 62)
-        self.table.setColumnWidth(1, 70)
-        self.table.setColumnWidth(2, 260)
-        self.table.setColumnWidth(3, 170)
-        self.table.setColumnWidth(4, 75)
-        self.table.setColumnWidth(5, 105)
-        self.table.setColumnWidth(6, 80)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setColumnWidth(3, 155)
 
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         self.table.itemChanged.connect(self._on_table_item_changed)
@@ -219,10 +245,39 @@ class JobListWidget(QWidget):
         self.detail_panel = JobDetailPanel()
         self.detail_panel.application_saved.connect(self.application_saved.emit)
 
-        splitter.addWidget(self.table)
-        splitter.addWidget(self.detail_panel)
-        splitter.setSizes([720, 520])
-        root.addWidget(splitter, stretch=1)
+        self.splitter.addWidget(self.table)
+        self.splitter.addWidget(self.detail_panel)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 2)
+        root.addWidget(self.splitter, stretch=1)
+
+    def _toggle_filter_bar(self, checked: bool) -> None:
+        self.filter_frame.setVisible(checked)
+        self.btn_toggle_filters.setText("Bộ lọc ▾" if checked else "Bộ lọc ▸")
+
+    def _setup_shortcuts(self) -> None:
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.txt_filter_skill.setFocus)
+        QShortcut(QKeySequence("Escape"), self, activated=self.cancel_scan)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive_layout(self.width())
+
+    def _apply_responsive_layout(self, width: int) -> None:
+        desired = Qt.Orientation.Horizontal if width >= SPLIT_BREAKPOINT_PX else Qt.Orientation.Vertical
+        if self.splitter.orientation() != desired:
+            self.splitter.setOrientation(desired)
+            if desired == Qt.Orientation.Horizontal:
+                self.splitter.setSizes([int(width * 0.58), int(width * 0.42)])
+            else:
+                h = max(400, self.height())
+                self.splitter.setSizes([int(h * 0.48), int(h * 0.52)])
+
+        # Progressive disclosure on narrow table widths: hide low-priority columns (Source=1, Posted=7)
+        table_w = self.table.width() if self.table.width() > 0 else width
+        compact_table = table_w < COMPACT_TABLE_BREAKPOINT_PX
+        self.table.setColumnHidden(1, compact_table)
+        self.table.setColumnHidden(7, compact_table)
 
     def apply_default_settings(self, settings: dict[str, str]) -> None:
         default_role = settings.get("default_role")
@@ -240,7 +295,6 @@ class JobListWidget(QWidget):
                     break
 
     def apply_skill_drilldown(self, skill: str, role: Optional[str] = None) -> None:
-        """Called when user clicks a skill bar in Stats tab."""
         self.cmb_filter_source.blockSignals(True)
         self.cmb_filter_role.blockSignals(True)
         self.txt_filter_skill.blockSignals(True)
@@ -306,7 +360,11 @@ class JobListWidget(QWidget):
             self.table.setRowCount(len(self._jobs))
             for r, job in enumerate(self._jobs):
                 chk_item = QTableWidgetItem()
-                chk_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                chk_item.setFlags(
+                    Qt.ItemFlag.ItemIsUserCheckable
+                    | Qt.ItemFlag.ItemIsEnabled
+                    | Qt.ItemFlag.ItemIsSelectable
+                )
                 chk_item.setCheckState(Qt.CheckState.Checked if job.get("is_applied") else Qt.CheckState.Unchecked)
                 chk_item.setData(Qt.ItemDataRole.UserRole, job.get("id"))
                 self.table.setItem(r, 0, chk_item)
@@ -323,6 +381,7 @@ class JobListWidget(QWidget):
                 ]
                 for c, val in enumerate(vals, start=1):
                     item = QTableWidgetItem(str(val))
+                    item.setToolTip(str(val))
                     self.table.setItem(r, c, item)
         finally:
             self._updating_table = False
