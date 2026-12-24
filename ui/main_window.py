@@ -1,0 +1,112 @@
+"""Main Desktop Window for JobRadar with sidebar navigation and QStackedWidget."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.db import DatabaseConnectionError, JobRadarDB
+from ui.job_list import JobListWidget
+
+
+class MainWindow(QMainWindow):
+    """Primary JobRadar desktop window: Sidebar + Stacked Pages (Job List, Stats, Settings)."""
+
+    def __init__(self, db: Optional[JobRadarDB] = None, auto_load: bool = True) -> None:
+        super().__init__()
+        self.db = db or JobRadarDB()
+        self.setWindowTitle("JobRadar — Quét & Thống kê Job IT TP.HCM")
+        self.resize(1360, 820)
+
+        self._nav_buttons: list[QPushButton] = []
+        self._build_ui()
+        self._load_theme_if_present()
+
+        if auto_load:
+            self._init_database_and_load()
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QHBoxLayout(central)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # Sidebar
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(200)
+        side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(12, 16, 12, 16)
+        side_layout.setSpacing(8)
+
+        brand = QLabel("JobRadar")
+        brand.setObjectName("brandTitle")
+        brand.setStyleSheet("font-size: 20px; font-weight: 700; color: #1F4E78;")
+        side_layout.addWidget(brand)
+
+        subtitle = QLabel("IT Jobs • TP.HCM")
+        subtitle.setStyleSheet("font-size: 11px; color: #718096; margin-bottom: 12px;")
+        side_layout.addWidget(subtitle)
+
+        self.btn_nav_jobs = QPushButton("Danh sách Job")
+        self.btn_nav_stats = QPushButton("Thống kê")
+        self.btn_nav_settings = QPushButton("Cài đặt")
+
+        for idx, btn in enumerate((self.btn_nav_jobs, self.btn_nav_stats, self.btn_nav_settings)):
+            btn.setCheckable(True)
+            btn.setObjectName("navButton")
+            btn.setMinimumHeight(38)
+            btn.clicked.connect(lambda _checked=False, i=idx: self.switch_page(i))
+            side_layout.addWidget(btn)
+            self._nav_buttons.append(btn)
+
+        side_layout.addStretch(1)
+        main_layout.addWidget(sidebar)
+
+        # Stacked content pages
+        self.stack = QStackedWidget()
+        self.job_list_page = JobListWidget(self.db)
+        self.stats_placeholder = QLabel("Màn hình Thống kê sẽ được kích hoạt ở Slice 5.")
+        self.stats_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.settings_placeholder = QLabel("Màn hình Cài đặt sẽ được kích hoạt ở Slice 6.")
+        self.settings_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.stack.addWidget(self.job_list_page)
+        self.stack.addWidget(self.stats_placeholder)
+        self.stack.addWidget(self.settings_placeholder)
+        main_layout.addWidget(self.stack, stretch=1)
+
+        self.switch_page(0)
+
+    def _load_theme_if_present(self) -> None:
+        qss_path = Path(__file__).parent / "theme.qss"
+        if qss_path.exists():
+            self.setStyleSheet(qss_path.read_text(encoding="utf-8"))
+
+    def switch_page(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        for i, btn in enumerate(self._nav_buttons):
+            btn.setChecked(i == index)
+
+    def _init_database_and_load(self) -> None:
+        try:
+            self.db.init_schema()
+            settings = self.db.get_all_settings()
+            self.job_list_page.apply_default_settings(settings)
+            self.job_list_page.refresh_jobs()
+        except DatabaseConnectionError as exc:
+            QMessageBox.warning(self, "Chưa kết nối được MySQL", str(exc))
