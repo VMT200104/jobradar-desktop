@@ -6,8 +6,10 @@ env/
 # Environment & secrets
 .env
 
-# Generated data & exports
+# Generated data, builds & exports
 output/
+build/
+dist/
 data/*.db
 data/*.sqlite*
 

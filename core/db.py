@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Iterator, Optional
 
 import pymysql
@@ -28,7 +30,13 @@ class DBConfig:
 
     @classmethod
     def from_env(cls, env_path: Optional[str] = None) -> "DBConfig":
-        load_dotenv(dotenv_path=env_path, override=False)
+        if env_path is not None:
+            load_dotenv(dotenv_path=env_path, override=False)
+        elif getattr(sys, "frozen", False):
+            exe_env = Path(sys.executable).resolve().parent / ".env"
+            load_dotenv(dotenv_path=exe_env if exe_env.exists() else None, override=False)
+        else:
+            load_dotenv(override=False)
         return cls(
             host=os.getenv("MYSQL_HOST", "127.0.0.1").strip() or "127.0.0.1",
             port=int(os.getenv("MYSQL_PORT", "3306").strip() or "3306"),

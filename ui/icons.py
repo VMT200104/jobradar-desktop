@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
@@ -9,7 +10,14 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 
 from ui.fluent.theme import qcolor
 
-ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+def _resolve_assets_dir() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / "ui" / "assets"
+    return Path(__file__).resolve().parent / "assets"
+
+
+ASSETS_DIR = _resolve_assets_dir()
 LOGO_PATH = ASSETS_DIR / "jobradar_logo.svg"
 SUN_ICON_PATH = ASSETS_DIR / "sun.svg"
 MOON_ICON_PATH = ASSETS_DIR / "moon.svg"
