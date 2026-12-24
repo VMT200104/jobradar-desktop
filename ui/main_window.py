@@ -1,16 +1,14 @@
-"""Responsive Main Desktop Window for JobRadar (Left Sidebar <-> Compact Top Nav Bar)."""
+"""Fluent 2 Main Desktop Window: Adaptive Sidebar/TopBar + Structured FluentStatusBar."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QBoxLayout,
     QFrame,
-    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -23,20 +21,50 @@ from PySide6.QtWidgets import (
 
 from core.applications import ApplicationManager
 from core.db import DatabaseConnectionError, JobRadarDB
+from ui.fluent.metrics import (
+    SIDEBAR_MINIMUM_WIDTH,
+    SPACE_L,
+    SPACE_M,
+    SPACE_NONE,
+    SPACE_S,
+    SPACE_XS,
+    SPACE_XXS,
+)
+from ui.fluent.status_bar import FluentStatusBar, StatusAlignment
+from ui.fluent.style import apply_accessible_identity, repolish, set_fluent_property
+from ui.fluent.theme import FluentThemeManager, ThemeMode
+from ui.fluent_setup import get_theme_manager
 from ui.job_list import JobListWidget
 from ui.settings import SettingsWidget
 from ui.stats import StatsWidget
 
 NAV_BREAKPOINT_PX = 960
+COMPACT_NAV_HEIGHT = 56
+SIDEBAR_NAV_WIDTH = SIDEBAR_MINIMUM_WIDTH + 24
+
+_THEME_CYCLE = [ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.SYSTEM]
+_THEME_LABELS = {
+    ThemeMode.LIGHT: "Chủ đề: Sáng",
+    ThemeMode.DARK: "Chủ đề: Tối",
+    ThemeMode.SYSTEM: "Chủ đề: Hệ thống",
+    ThemeMode.HIGH_CONTRAST: "Chủ đề: Tương phản cao",
+}
 
 
 class MainWindow(QMainWindow):
-    """Adaptive window: Left sidebar (>=960px) automatically switches to Top Nav Bar (<960px)."""
+    """Fluent 2 adaptive desktop shell with native OS title bar and structured Status Bar."""
 
-    def __init__(self, db: Optional[JobRadarDB] = None, auto_load: bool = True) -> None:
+    def __init__(
+        self,
+        db: Optional[JobRadarDB] = None,
+        theme_manager: Optional[FluentThemeManager] = None,
+        auto_load: bool = True,
+    ) -> None:
         super().__init__()
         self.db = db or JobRadarDB()
+        self.theme_manager = theme_manager or get_theme_manager(QApplication.instance())
         self.app_manager = ApplicationManager(self.db)
+
         self.setWindowTitle("JobRadar — Quét & Thống kê Job IT TP.HCM")
         self.setMinimumSize(680, 540)
         self.resize(1360, 820)
@@ -45,38 +73,45 @@ class MainWindow(QMainWindow):
         self._is_compact_nav: Optional[bool] = None
         self._build_ui()
         self._setup_shortcuts()
-        self._load_theme_if_present()
         self._apply_responsive_nav(self.width())
+        self.theme_manager.themeChanged.connect(self._on_theme_changed)
 
         if auto_load:
             self._init_database_and_load()
 
     def _build_ui(self) -> None:
-        central = QWidget()
-        self.setCentralWidget(central)
-        self.root_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, central)
-        self.root_layout.setContentsMargins(0, 0, 0, 0)
-        self.root_layout.setSpacing(0)
+        outer_shell = QFrame()
+        set_fluent_property(outer_shell, "fluentRole", "workbench")
+        outer_layout = QVBoxLayout(outer_shell)
+        outer_layout.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+        outer_layout.setSpacing(SPACE_NONE)
+        self.setCentralWidget(outer_shell)
 
-        # Adaptive Navigation Container (switches between Left Sidebar and Top Bar)
+        # Body container (Left Sidebar <-> Top Nav Bar + Stacked Pages)
+        body = QWidget()
+        self.root_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, body)
+        self.root_layout.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+        self.root_layout.setSpacing(SPACE_NONE)
+        outer_layout.addWidget(body, stretch=1)
+
+        # Adaptive Navigation Container
         self.nav_frame = QFrame()
-        self.nav_frame.setObjectName("sidebar")
+        set_fluent_property(self.nav_frame, "fluentRole", "sidebar")
         self.nav_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.nav_frame)
-        self.nav_layout.setContentsMargins(12, 14, 12, 14)
-        self.nav_layout.setSpacing(8)
+        self.nav_layout.setContentsMargins(SPACE_M, SPACE_L, SPACE_M, SPACE_L)
+        self.nav_layout.setSpacing(SPACE_S)
 
         brand_box = QWidget()
-        brand_box.setObjectName("transparentWrap")
         brand_layout = QVBoxLayout(brand_box)
-        brand_layout.setContentsMargins(4, 0, 4, 0)
-        brand_layout.setSpacing(2)
+        brand_layout.setContentsMargins(SPACE_XS, SPACE_NONE, SPACE_XS, SPACE_NONE)
+        brand_layout.setSpacing(SPACE_XXS)
 
         self.lbl_brand = QLabel("JobRadar")
-        self.lbl_brand.setObjectName("brandTitle")
+        set_fluent_property(self.lbl_brand, "fluentTextRole", "title")
         brand_layout.addWidget(self.lbl_brand)
 
         self.lbl_subtitle = QLabel("IT Jobs • TP.HCM")
-        self.lbl_subtitle.setObjectName("brandSubtitle")
+        set_fluent_property(self.lbl_subtitle, "fluentTextRole", "caption")
         brand_layout.addWidget(self.lbl_subtitle)
         self.nav_layout.addWidget(brand_box)
 
@@ -92,10 +127,10 @@ class MainWindow(QMainWindow):
             )
         ):
             btn.setCheckable(True)
-            btn.setObjectName("navButton")
+            set_fluent_property(btn, "fluentAppearance", "subtle")
             btn.setToolTip(tip)
-            btn.setAccessibleName(tip)
-            btn.setMinimumHeight(38)
+            apply_accessible_identity(btn, name=tip)
+            btn.setMinimumHeight(36)
             btn.clicked.connect(lambda _checked=False, i=idx: self.switch_page(i))
             self.nav_layout.addWidget(btn)
             self._nav_buttons.append(btn)
@@ -105,21 +140,57 @@ class MainWindow(QMainWindow):
 
         # Stacked content pages
         self.stack = QStackedWidget()
-        self.job_list_page = JobListWidget(self.db)
+        set_fluent_property(self.stack, "fluentRole", "content")
+
+        self.job_list_page = JobListWidget(self.db, theme_manager=self.theme_manager)
         self.job_list_page.application_toggled.connect(self._on_application_toggled)
         self.job_list_page.application_saved.connect(self._on_application_saved)
+        self.job_list_page.status_changed.connect(self._on_job_status_changed)
 
-        self.stats_page = StatsWidget(self.db)
+        self.stats_page = StatsWidget(self.db, theme_manager=self.theme_manager)
         self.stats_page.skill_clicked.connect(self._on_stats_skill_drilldown)
         self.job_list_page.data_changed.connect(self.stats_page.refresh_stats)
 
-        self.settings_page = SettingsWidget(self.db)
+        self.settings_page = SettingsWidget(self.db, theme_manager=self.theme_manager)
         self.settings_page.settings_saved.connect(self.job_list_page.apply_default_settings)
 
         self.stack.addWidget(self.job_list_page)
         self.stack.addWidget(self.stats_page)
         self.stack.addWidget(self.settings_page)
         self.root_layout.addWidget(self.stack, stretch=1)
+
+        # Structured Fluent Status Bar (Left: global workspace/DB state | Right: job count & theme toggle)
+        self.fluent_status_bar = FluentStatusBar(outer_shell)
+        self.fluent_status_bar.add_entry(
+            "workspace",
+            "TP.HCM • Sẵn sàng",
+            alignment=StatusAlignment.LEFT,
+            priority=10,
+            tooltip="Trạng thái quét và dữ liệu hiện tại",
+        )
+        self.fluent_status_bar.add_entry(
+            "mysql",
+            f"MySQL: {self.db.config.database}",
+            alignment=StatusAlignment.LEFT,
+            priority=5,
+            tooltip=f"MySQL {self.db.config.host}:{self.db.config.port}",
+        )
+        self.fluent_status_bar.add_entry(
+            "job_count",
+            "0 jobs",
+            alignment=StatusAlignment.RIGHT,
+            priority=10,
+            tooltip="Số job đang hiển thị theo bộ lọc",
+        )
+        self.fluent_status_bar.add_entry(
+            "theme_toggle",
+            _THEME_LABELS.get(self.theme_manager.mode, "Chủ đề"),
+            alignment=StatusAlignment.RIGHT,
+            priority=20,
+            tooltip="Nhấn để chuyển nhanh Sáng / Tối / Hệ thống",
+            action=self._cycle_theme_mode,
+        )
+        outer_layout.addWidget(self.fluent_status_bar)
 
         self.switch_page(0)
 
@@ -128,6 +199,23 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+2"), self, activated=lambda: self.switch_page(1))
         QShortcut(QKeySequence("Ctrl+3"), self, activated=lambda: self.switch_page(2))
         QShortcut(QKeySequence("F5"), self, activated=self._refresh_active_page)
+
+    def _cycle_theme_mode(self) -> None:
+        current = self.theme_manager.mode
+        next_idx = (_THEME_CYCLE.index(current) + 1) % len(_THEME_CYCLE) if current in _THEME_CYCLE else 0
+        next_mode = _THEME_CYCLE[next_idx]
+        self.theme_manager.set_mode(next_mode)
+        self.settings_page.sync_theme_mode(next_mode.value)
+
+    def _on_theme_changed(self, _resolved) -> None:
+        self.fluent_status_bar.update_entry(
+            "theme_toggle",
+            text=_THEME_LABELS.get(self.theme_manager.mode, "Chủ đề"),
+        )
+
+    def _on_job_status_changed(self, message: str, count: int) -> None:
+        self.fluent_status_bar.update_entry("workspace", text=message)
+        self.fluent_status_bar.update_entry("job_count", text=f"{count} jobs")
 
     def _refresh_active_page(self) -> None:
         idx = self.stack.currentIndex()
@@ -149,41 +237,33 @@ class MainWindow(QMainWindow):
         self._is_compact_nav = compact
 
         if compact:
-            # Top Navigation Bar mode for narrow/half-screen windows
             self.root_layout.setDirection(QBoxLayout.Direction.TopToBottom)
             self.nav_layout.setDirection(QBoxLayout.Direction.LeftToRight)
-            self.nav_layout.setContentsMargins(12, 8, 12, 8)
+            self.nav_layout.setContentsMargins(SPACE_M, SPACE_S, SPACE_M, SPACE_S)
             self.nav_frame.setMinimumWidth(0)
             self.nav_frame.setMaximumWidth(16777215)
-            self.nav_frame.setFixedHeight(56)
+            self.nav_frame.setMinimumHeight(COMPACT_NAV_HEIGHT)
+            self.nav_frame.setMaximumHeight(COMPACT_NAV_HEIGHT)
             self.nav_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             self.lbl_subtitle.setVisible(False)
-            self.nav_frame.setProperty("compact", True)
         else:
-            # Full Left Sidebar mode for wide desktop windows
             self.root_layout.setDirection(QBoxLayout.Direction.LeftToRight)
             self.nav_layout.setDirection(QBoxLayout.Direction.TopToBottom)
-            self.nav_layout.setContentsMargins(12, 16, 12, 16)
+            self.nav_layout.setContentsMargins(SPACE_M, SPACE_L, SPACE_M, SPACE_L)
             self.nav_frame.setMinimumHeight(0)
             self.nav_frame.setMaximumHeight(16777215)
-            self.nav_frame.setFixedWidth(204)
+            self.nav_frame.setMinimumWidth(SIDEBAR_NAV_WIDTH)
+            self.nav_frame.setMaximumWidth(SIDEBAR_NAV_WIDTH)
             self.nav_frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             self.lbl_subtitle.setVisible(True)
-            self.nav_frame.setProperty("compact", False)
 
-        # Re-polish nav_frame so QSS border-bottom/border-right updates cleanly
-        self.nav_frame.style().unpolish(self.nav_frame)
-        self.nav_frame.style().polish(self.nav_frame)
-
-    def _load_theme_if_present(self) -> None:
-        qss_path = Path(__file__).parent / "theme.qss"
-        if qss_path.exists():
-            self.setStyleSheet(qss_path.read_text(encoding="utf-8"))
+        repolish(self.nav_frame)
 
     def switch_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         for i, btn in enumerate(self._nav_buttons):
             btn.setChecked(i == index)
+            set_fluent_property(btn, "fluentAppearance", "primary" if i == index else "subtle")
         if index == 1:
             self.stats_page.refresh_stats()
         elif index == 2:
@@ -197,9 +277,18 @@ class MainWindow(QMainWindow):
         try:
             self.db.init_schema()
             settings = self.db.get_all_settings()
+            saved_theme = settings.get("theme_mode")
+            if saved_theme:
+                try:
+                    self.theme_manager.set_mode(ThemeMode(saved_theme))
+                    self.settings_page.sync_theme_mode(saved_theme)
+                except ValueError:
+                    pass
             self.job_list_page.apply_default_settings(settings)
             self.job_list_page.refresh_jobs()
+            self.fluent_status_bar.update_entry("mysql", text=f"MySQL: {self.db.config.database}", severity="normal")
         except DatabaseConnectionError as exc:
+            self.fluent_status_bar.update_entry("mysql", text="MySQL: Chưa kết nối", severity="danger")
             QMessageBox.warning(self, "Chưa kết nối được MySQL", str(exc))
 
     def _on_application_toggled(self, job_id: int, is_applied: bool) -> None:
@@ -214,5 +303,6 @@ class MainWindow(QMainWindow):
             self.app_manager.save_application(job_id, is_applied, status, notes)
             self.job_list_page.refresh_jobs()
             self.job_list_page.lbl_status.setText("Đã lưu thông tin ứng tuyển.")
+            self.fluent_status_bar.update_entry("workspace", text="Đã lưu thông tin ứng tuyển.")
         except Exception as exc:
             QMessageBox.critical(self, "Lỗi lưu ứng tuyển", str(exc))

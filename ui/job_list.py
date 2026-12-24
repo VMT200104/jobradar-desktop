@@ -1,4 +1,4 @@
-"""Responsive Split-View Job List screen with FlowLayout bars and adaptive Splitter."""
+"""Fluent 2 responsive Split-View Job List screen (FlowLayout bars + adaptive Splitter)."""
 
 from __future__ import annotations
 
@@ -32,6 +32,9 @@ from core.db import DatabaseConnectionError, JobRadarDB
 from core.exporter import export_jobs_to_excel
 from core.roles import ROLE_NAMES
 from core.sources.base import list_registered_sources
+from ui.fluent.metrics import SPACE_M, SPACE_M_NUDGE, SPACE_NONE, SPACE_S
+from ui.fluent.style import apply_accessible_identity, set_fluent_property
+from ui.fluent.theme import FluentThemeManager
 from ui.job_detail import JobDetailPanel
 from ui.scan_worker import ScanWorker
 from ui.widgets import FlowLayout, make_labeled_field
@@ -59,15 +62,22 @@ COMPACT_TABLE_BREAKPOINT_PX = 560
 
 
 class JobListWidget(QWidget):
-    """Responsive workspace: FlowLayout scan/filter bars + adaptive Horizontal/Vertical Split-View."""
+    """Fluent 2 responsive workspace: FlowLayout scan/filter bars + adaptive Split-View."""
 
     data_changed = Signal()
+    status_changed = Signal(str, int)  # (status_message, visible_job_count)
     application_toggled = Signal(int, bool)  # job_id, is_applied
     application_saved = Signal(int, bool, str, str)  # job_id, is_applied, status, notes
 
-    def __init__(self, db: JobRadarDB, parent=None) -> None:
+    def __init__(
+        self,
+        db: JobRadarDB,
+        theme_manager: Optional[FluentThemeManager] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
+        self._theme_manager = theme_manager
         self._jobs: list[dict[str, Any]] = []
         self._worker: Optional[ScanWorker] = None
         self._source_checkboxes: dict[str, QCheckBox] = {}
@@ -77,22 +87,21 @@ class JobListWidget(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(SPACE_M, SPACE_M_NUDGE, SPACE_M, SPACE_M_NUDGE)
+        root.setSpacing(SPACE_S)
 
-        # --- Row 1: Wrapping Scan Control Bar ---
+        # --- Row 1: Fluent Card Scan Bar ---
         scan_frame = QFrame()
-        scan_frame.setObjectName("scanBar")
+        set_fluent_property(scan_frame, "fluentRole", "card")
         scan_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        scan_flow = FlowLayout(scan_frame, margin=10, h_spacing=12, v_spacing=8)
+        scan_flow = FlowLayout(scan_frame, margin=SPACE_M_NUDGE, h_spacing=SPACE_M, v_spacing=SPACE_S)
 
         sources_group = QWidget()
-        sources_group.setObjectName("transparentWrap")
         src_row = QHBoxLayout(sources_group)
-        src_row.setContentsMargins(0, 0, 0, 0)
-        src_row.setSpacing(8)
+        src_row.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+        src_row.setSpacing(SPACE_S)
         src_lbl = QLabel("Nguồn:")
-        src_lbl.setObjectName("fieldLabel")
+        set_fluent_property(src_lbl, "fluentTextRole", "caption")
         src_row.addWidget(src_lbl)
         for source_id, display_name in list_registered_sources():
             cb = QCheckBox(display_name)
@@ -113,52 +122,55 @@ class JobListWidget(QWidget):
         scan_flow.addWidget(make_labeled_field("Số trang:", self.cmb_scan_pages))
 
         self.btn_scan = QPushButton("Quét ngay")
-        self.btn_scan.setObjectName("primaryButton")
-        self.btn_scan.setAccessibleName("Bắt đầu quét job IT tại TP.HCM")
+        set_fluent_property(self.btn_scan, "fluentAppearance", "primary")
+        apply_accessible_identity(self.btn_scan, name="Bắt đầu quét job IT tại TP.HCM")
         self.btn_scan.clicked.connect(self.start_scan)
         scan_flow.addWidget(self.btn_scan)
 
         self.btn_cancel = QPushButton("Hủy")
-        self.btn_cancel.setAccessibleName("Hủy tiến trình quét đang chạy")
+        set_fluent_property(self.btn_cancel, "fluentAppearance", "danger")
+        apply_accessible_identity(self.btn_cancel, name="Hủy tiến trình quét đang chạy")
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self.cancel_scan)
         scan_flow.addWidget(self.btn_cancel)
 
         self.btn_export = QPushButton("Xuất Excel")
-        self.btn_export.setAccessibleName("Xuất danh sách job đang lọc ra file Excel")
+        set_fluent_property(self.btn_export, "fluentAppearance", "secondary")
+        apply_accessible_identity(self.btn_export, name="Xuất danh sách job đang lọc ra file Excel")
         self.btn_export.clicked.connect(self.export_filtered_jobs)
         scan_flow.addWidget(self.btn_export)
 
-        self.btn_toggle_filters = QPushButton("Bộ lọc ▾")
+        self.btn_toggle_filters = QPushButton("Bộ lọc")
         self.btn_toggle_filters.setCheckable(True)
         self.btn_toggle_filters.setChecked(True)
-        self.btn_toggle_filters.setAccessibleName("Ẩn hoặc hiện thanh bộ lọc")
+        set_fluent_property(self.btn_toggle_filters, "fluentAppearance", "subtle")
+        apply_accessible_identity(self.btn_toggle_filters, name="Ẩn hoặc hiện thanh bộ lọc")
         self.btn_toggle_filters.toggled.connect(self._toggle_filter_bar)
         scan_flow.addWidget(self.btn_toggle_filters)
 
         root.addWidget(scan_frame)
 
-        # Progress bar & status
+        # Progress bar & status row
         status_row = QHBoxLayout()
-        status_row.setSpacing(10)
+        status_row.setSpacing(SPACE_M_NUDGE)
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)
-        self.progress_bar.setMaximumHeight(12)
+        self.progress_bar.setMaximumHeight(10)
         self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setVisible(False)
         status_row.addWidget(self.progress_bar)
 
         self.lbl_status = QLabel("Sẵn sàng.")
-        self.lbl_status.setObjectName("statusText")
+        set_fluent_property(self.lbl_status, "fluentTextRole", "caption")
         self.lbl_status.setWordWrap(True)
         status_row.addWidget(self.lbl_status, stretch=1)
         root.addLayout(status_row)
 
-        # --- Row 2: Wrapping 6 Filters + Time Window (collapsible on compact screens) ---
+        # --- Row 2: Collapsible Wrapping Filter Strip (no extra card inflation) ---
         self.filter_frame = QFrame()
-        self.filter_frame.setObjectName("filterBar")
+        set_fluent_property(self.filter_frame, "fluentRole", "panel")
         self.filter_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        filter_flow = FlowLayout(self.filter_frame, margin=8, h_spacing=10, v_spacing=8)
+        filter_flow = FlowLayout(self.filter_frame, margin=SPACE_S, h_spacing=SPACE_M_NUDGE, v_spacing=SPACE_S)
 
         self.cmb_filter_source = QComboBox()
         self.cmb_filter_source.addItem("Tất cả")
@@ -197,6 +209,7 @@ class JobListWidget(QWidget):
         self.txt_filter_skill.textChanged.connect(self.refresh_jobs)
 
         self.btn_clear_filters = QPushButton("Xóa lọc")
+        set_fluent_property(self.btn_clear_filters, "fluentAppearance", "subtle")
         self.btn_clear_filters.clicked.connect(self.clear_filters)
 
         for lbl, widget in (
@@ -242,7 +255,7 @@ class JobListWidget(QWidget):
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         self.table.itemChanged.connect(self._on_table_item_changed)
 
-        self.detail_panel = JobDetailPanel()
+        self.detail_panel = JobDetailPanel(theme_manager=self._theme_manager)
         self.detail_panel.application_saved.connect(self.application_saved.emit)
 
         self.splitter.addWidget(self.table)
@@ -253,7 +266,6 @@ class JobListWidget(QWidget):
 
     def _toggle_filter_bar(self, checked: bool) -> None:
         self.filter_frame.setVisible(checked)
-        self.btn_toggle_filters.setText("Bộ lọc ▾" if checked else "Bộ lọc ▸")
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self.txt_filter_skill.setFocus)
@@ -273,7 +285,6 @@ class JobListWidget(QWidget):
                 h = max(400, self.height())
                 self.splitter.setSizes([int(h * 0.48), int(h * 0.52)])
 
-        # Progressive disclosure on narrow table widths: hide low-priority columns (Source=1, Posted=7)
         table_w = self.table.width() if self.table.width() > 0 else width
         compact_table = table_w < COMPACT_TABLE_BREAKPOINT_PX
         self.table.setColumnHidden(1, compact_table)
@@ -341,18 +352,24 @@ class JobListWidget(QWidget):
                 hcmc_only=True,
             )
         except DatabaseConnectionError as exc:
-            self.lbl_status.setText("Lỗi kết nối MySQL — kiểm tra MySQL80 và file .env.")
+            msg = "Lỗi kết nối MySQL — kiểm tra MySQL80 và file .env."
+            self.lbl_status.setText(msg)
             self._jobs = []
             self._populate_table()
+            self.status_changed.emit(msg, 0)
             QMessageBox.warning(self, "Lỗi kết nối MySQL", str(exc))
             return
 
         self._populate_table()
         if not self._jobs:
-            self.lbl_status.setText("Chưa có job phù hợp bộ lọc. Hãy chọn Role và bấm 'Quét ngay'.")
+            msg = "Chưa có job phù hợp bộ lọc. Chọn Role và bấm 'Quét ngay'."
+            self.lbl_status.setText(msg)
             self.detail_panel.set_job(None)
+            self.status_changed.emit(msg, 0)
         else:
-            self.lbl_status.setText(f"Đang hiển thị {len(self._jobs)} job IT tại TP.HCM.")
+            msg = f"Đang hiển thị {len(self._jobs)} job IT tại TP.HCM."
+            self.lbl_status.setText(msg)
+            self.status_changed.emit(msg, len(self._jobs))
 
     def _populate_table(self) -> None:
         self._updating_table = True
@@ -429,10 +446,14 @@ class JobListWidget(QWidget):
         self.lbl_status.setText("Đang khởi động luồng quét ngầm...")
 
         self._worker = ScanWorker(self.db, selected_sources, roles, max_pages=max_pages, parent=self)
-        self._worker.progress_message.connect(self.lbl_status.setText)
+        self._worker.progress_message.connect(self._on_scan_progress)
         self._worker.scan_finished.connect(self._on_scan_finished)
         self._worker.scan_error.connect(self._on_scan_error)
         self._worker.start()
+
+    def _on_scan_progress(self, msg: str) -> None:
+        self.lbl_status.setText(msg)
+        self.status_changed.emit(msg, len(self._jobs))
 
     def cancel_scan(self) -> None:
         if self._worker and self._worker.isRunning():
@@ -446,16 +467,19 @@ class JobListWidget(QWidget):
         self.refresh_jobs()
         self.data_changed.emit()
         status_txt = "Đã hủy quét" if summary.cancelled else "Quét hoàn tất"
-        self.lbl_status.setText(
+        msg = (
             f"{status_txt}: {summary.pages_scanned} trang | "
             f"{summary.total_new} job mới | bỏ qua {summary.total_skipped_known} URL trùng."
         )
+        self.lbl_status.setText(msg)
+        self.status_changed.emit(msg, len(self._jobs))
 
     def _on_scan_error(self, error_msg: str) -> None:
         self.btn_scan.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self.progress_bar.setVisible(False)
         self.lbl_status.setText("Quét gặp lỗi.")
+        self.status_changed.emit("Quét gặp lỗi.", len(self._jobs))
         QMessageBox.critical(self, "Lỗi khi quét job", error_msg)
 
     def export_filtered_jobs(self) -> None:

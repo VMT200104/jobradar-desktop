@@ -1,15 +1,24 @@
-"""Reusable responsive Qt layouts and widgets for JobRadar."""
+"""Reusable responsive Qt layouts and Fluent-styled helpers for JobRadar."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLayout, QLayoutItem, QSizePolicy, QWidget
 
+from ui.fluent.metrics import SPACE_NONE, SPACE_S, SPACE_S_NUDGE
+from ui.fluent.style import set_fluent_property
+
 
 class FlowLayout(QLayout):
     """Responsive wrapping layout (like CSS flex-wrap) for toolbars, filters, and action buttons."""
 
-    def __init__(self, parent: QWidget | None = None, margin: int = 0, h_spacing: int = 8, v_spacing: int = 8) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        margin: int = SPACE_NONE,
+        h_spacing: int = SPACE_S,
+        v_spacing: int = SPACE_S,
+    ) -> None:
         super().__init__(parent)
         self._items: list[QLayoutItem] = []
         self._h_space = h_spacing
@@ -52,8 +61,8 @@ class FlowLayout(QLayout):
     def heightForWidth(self, width: int) -> int:
         return self._do_layout(QRect(0, 0, width, 0), test_only=True)
 
-    def setGeometry(self, rect: QRect) -> None:
-        super().setGeometry(rect)
+    def setGeometry(self, rect: QRect) -> None:  # fluent-audit: allow layout geometry
+        super().setGeometry(rect)  # fluent-audit: allow layout geometry
         self._do_layout(rect, test_only=False)
 
     def sizeHint(self) -> QSize:
@@ -87,7 +96,7 @@ class FlowLayout(QLayout):
                 line_height = 0
 
             if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), item_size))
+                item.setGeometry(QRect(QPoint(x, y), item_size))  # fluent-audit: allow layout geometry
 
             x = next_x
             line_height = max(line_height, item_size.height())
@@ -98,14 +107,13 @@ class FlowLayout(QLayout):
 def make_labeled_field(label_text: str, control: QWidget) -> QWidget:
     """Pair a QLabel with its input control so they stay together when FlowLayout wraps."""
     container = QWidget()
-    container.setObjectName("transparentWrap")
     container.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
     layout = QHBoxLayout(container)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(6)
+    layout.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+    layout.setSpacing(SPACE_S_NUDGE)
 
     lbl = QLabel(label_text)
-    lbl.setObjectName("fieldLabel")
+    set_fluent_property(lbl, "fluentTextRole", "caption")
     lbl.setBuddy(control)
     layout.addWidget(lbl)
     layout.addWidget(control)

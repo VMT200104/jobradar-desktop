@@ -1,6 +1,8 @@
-"""Responsive Settings screen wrapped in QScrollArea with comfortable max-width container."""
+"""Fluent 2 Settings screen with Theme Mode selector (System/Light/Dark/High-Contrast)."""
 
 from __future__ import annotations
+
+from typing import Optional
 
 from PySide6.QtCore import Qt, QTime, Signal
 from PySide6.QtWidgets import (
@@ -20,6 +22,10 @@ from PySide6.QtWidgets import (
 
 from core.db import DatabaseConnectionError, JobRadarDB
 from core.roles import ROLE_NAMES
+from ui.fluent.metrics import SPACE_L, SPACE_M, SPACE_NONE, SPACE_XL
+from ui.fluent.style import set_fluent_property
+from ui.fluent.theme import FluentThemeManager, ThemeMode
+from ui.fluent.widgets import FluentCard, FluentMessageBar
 
 PAGE_CHOICES = [
     ("Tất cả trang", "all"),
@@ -27,20 +33,34 @@ PAGE_CHOICES = [
     ("3 trang (~60 job)", "3"),
 ]
 
+THEME_CHOICES = [
+    ("Theo hệ thống Windows (System)", ThemeMode.SYSTEM.value),
+    ("Sáng (Fluent Light)", ThemeMode.LIGHT.value),
+    ("Tối (Fluent Dark)", ThemeMode.DARK.value),
+    ("Tương phản cao (High Contrast)", ThemeMode.HIGH_CONTRAST.value),
+]
+
 
 class SettingsWidget(QWidget):
-    """Scrollable, max-width capped settings form for comfortable reading on any screen width."""
+    """Scrollable Fluent 2 settings form with live Light/Dark theme switching."""
 
     settings_saved = Signal(dict)
+    theme_mode_changed = Signal(str)
 
-    def __init__(self, db: JobRadarDB, parent=None) -> None:
+    def __init__(
+        self,
+        db: JobRadarDB,
+        theme_manager: Optional[FluentThemeManager] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
+        self._theme_manager = theme_manager
         self._build_ui()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -48,26 +68,30 @@ class SettingsWidget(QWidget):
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(20, 16, 20, 16)
+        content_layout.setContentsMargins(SPACE_XL, SPACE_L, SPACE_XL, SPACE_L)
         content_layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
-        # Comfortable max-width container (prevents stretched fields on ultrawide monitors)
         inner = QWidget()
         inner.setMaximumWidth(720)
         root = QVBoxLayout(inner)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(14)
+        root.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+        root.setSpacing(SPACE_L)
 
         title = QLabel("Cài đặt JobRadar")
-        title.setObjectName("pageTitle")
+        set_fluent_property(title, "fluentTextRole", "title")
         root.addWidget(title)
 
-        card = QFrame()
-        card.setObjectName("settingsCard")
-        form = QFormLayout(card)
-        form.setContentsMargins(18, 16, 18, 16)
-        form.setSpacing(12)
+        card = FluentCard(padding=SPACE_L, spacing=SPACE_M)
+        form = QFormLayout()
+        form.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+        form.setSpacing(SPACE_M)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+
+        self.cmb_theme_mode = QComboBox()
+        for lbl, val in THEME_CHOICES:
+            self.cmb_theme_mode.addItem(lbl, val)
+        self.cmb_theme_mode.currentIndexChanged.connect(self._on_theme_combo_changed)
+        form.addRow("Chủ đề giao diện (Fluent 2):", self.cmb_theme_mode)
 
         self.cmb_default_role = QComboBox()
         self.cmb_default_role.addItem("Tất cả 8 Role")
@@ -89,48 +113,65 @@ class SettingsWidget(QWidget):
         self.txt_districts.setPlaceholderText("VD: Quận 1, Quận 3, Tân Bình, Bình Thạnh")
         form.addRow("Quận TP.HCM ưu tiên (ghi chú):", self.txt_districts)
 
+        card.content_layout.addLayout(form)
         root.addWidget(card)
 
         btn_row = QHBoxLayout()
         self.btn_save = QPushButton("Lưu cài đặt")
-        self.btn_save.setObjectName("primaryButton")
+        set_fluent_property(self.btn_save, "fluentAppearance", "primary")
         self.btn_save.clicked.connect(self.save_settings)
         btn_row.addWidget(self.btn_save)
-
-        self.lbl_saved = QLabel("")
-        self.lbl_saved.setObjectName("successText")
-        btn_row.addWidget(self.lbl_saved)
         btn_row.addStretch(1)
         root.addLayout(btn_row)
 
-        db_card = QFrame()
-        db_card.setObjectName("settingsCard")
-        db_layout = QVBoxLayout(db_card)
-        db_layout.setContentsMargins(18, 14, 18, 14)
-        db_layout.setSpacing(6)
-        db_title = QLabel("Kết nối MySQL 8.0 (đọc từ file .env)")
-        db_title.setObjectName("sectionTitle")
-        db_layout.addWidget(db_title)
+        self.msg_saved = FluentMessageBar(
+            "Đã lưu cài đặt thành công vào MySQL.",
+            severity="success",
+            title="Hoàn tất",
+            dismissible=True,
+        )
+        self.msg_saved.hide()
+        root.addWidget(self.msg_saved)
 
         cfg = self.db.config
-        db_info = QLabel(
-            f"Host: {cfg.host}:{cfg.port}  •  Database: {cfg.database}  •  User: {cfg.user}\n"
-            f"Mật khẩu được bảo mật trong file .env (không hiển thị trên UI và không commit lên Git)."
+        db_banner = FluentMessageBar(
+            f"Host: {cfg.host}:{cfg.port} • Database: {cfg.database} • User: {cfg.user}. "
+            "Mật khẩu được bảo mật trong file .env (không hiển thị trên UI và không commit lên Git).",
+            severity="info",
+            title="Kết nối MySQL 8.0 (.env)",
+            dismissible=False,
         )
-        db_info.setObjectName("statusText")
-        db_info.setWordWrap(True)
-        db_layout.addWidget(db_info)
-        root.addWidget(db_card)
+        root.addWidget(db_banner)
 
         content_layout.addWidget(inner)
         scroll.setWidget(content)
         outer.addWidget(scroll)
+
+    def _on_theme_combo_changed(self) -> None:
+        mode_val = str(self.cmb_theme_mode.currentData() or ThemeMode.SYSTEM.value)
+        if self._theme_manager is not None:
+            self._theme_manager.set_mode(ThemeMode(mode_val))
+        self.theme_mode_changed.emit(mode_val)
+
+    def sync_theme_mode(self, mode_val: str) -> None:
+        self.cmb_theme_mode.blockSignals(True)
+        try:
+            for i in range(self.cmb_theme_mode.count()):
+                if self.cmb_theme_mode.itemData(i) == mode_val:
+                    self.cmb_theme_mode.setCurrentIndex(i)
+                    break
+        finally:
+            self.cmb_theme_mode.blockSignals(False)
 
     def load_settings(self) -> None:
         try:
             data = self.db.get_all_settings()
         except DatabaseConnectionError:
             return
+
+        theme_mode = data.get("theme_mode")
+        if theme_mode:
+            self.sync_theme_mode(theme_mode)
 
         role = data.get("default_role")
         if role and self.cmb_default_role.findText(role) >= 0:
@@ -151,6 +192,7 @@ class SettingsWidget(QWidget):
 
     def save_settings(self) -> None:
         payload = {
+            "theme_mode": str(self.cmb_theme_mode.currentData() or ThemeMode.SYSTEM.value),
             "default_role": self.cmb_default_role.currentText(),
             "default_max_pages": str(self.cmb_default_pages.currentData()),
             "daily_scan_time": self.time_daily_scan.time().toString("HH:mm"),
@@ -163,5 +205,5 @@ class SettingsWidget(QWidget):
             QMessageBox.critical(self, "Lỗi lưu cài đặt", str(exc))
             return
 
-        self.lbl_saved.setText("✓ Đã lưu cài đặt thành công!")
+        self.msg_saved.show()
         self.settings_saved.emit(payload)

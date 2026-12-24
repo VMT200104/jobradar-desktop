@@ -1,4 +1,4 @@
-"""Responsive Statistics Dashboard: FlowLayout filters, 1x4 <-> 2x2 KPI Grid, Adaptive Splitter."""
+"""Fluent 2 responsive Statistics Dashboard (Light/Dark aware Matplotlib + KPI Grid)."""
 
 from __future__ import annotations
 
@@ -31,6 +31,10 @@ from core.exporter import export_jobs_to_excel
 from core.roles import ROLE_NAMES
 from core.sources.base import list_registered_sources
 from core.statistics import StatisticsService
+from ui.fluent.metrics import SPACE_M, SPACE_M_NUDGE, SPACE_NONE, SPACE_S, SPACE_XS
+from ui.fluent.style import set_fluent_property
+from ui.fluent.theme import FluentThemeManager
+from ui.fluent.widgets import FluentCard
 from ui.widgets import FlowLayout, make_labeled_field
 
 TIME_OPTIONS = [
@@ -44,45 +48,60 @@ STATS_SPLIT_BREAKPOINT_PX = 940
 
 
 class StatsWidget(QWidget):
-    """Analytics dashboard with responsive KPI grid and clickable Top Skills horizontal bar chart."""
+    """Fluent 2 Analytics dashboard: responsive KPI grid + theme-aware clickable Top Skills chart."""
 
     skill_clicked = Signal(str, str)  # (skill_name, role_name_or_empty)
 
-    def __init__(self, db: JobRadarDB, parent=None) -> None:
+    def __init__(
+        self,
+        db: JobRadarDB,
+        theme_manager: Optional[FluentThemeManager] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
+        self._theme_manager = theme_manager
         self.service = StatisticsService(db)
         self._current_jobs: list[dict[str, Any]] = []
+        self._last_top_skills: list[dict[str, Any]] = []
         self._bar_skill_map: dict[Any, str] = {}
         self._kpi_cols: Optional[int] = None
         self._build_ui()
 
-    def _make_kpi_card(self, title: str) -> tuple[QFrame, QLabel]:
-        card = QFrame()
-        card.setObjectName("kpiCard")
+        if self._theme_manager is not None:
+            self._theme_manager.themeChanged.connect(self._on_theme_changed)
+
+    def _aliases(self) -> dict[str, str]:
+        if self._theme_manager is not None:
+            return self._theme_manager.current_theme.aliases
+        from ui.fluent_setup import get_theme_manager
+        return get_theme_manager().current_theme.aliases
+
+    def _on_theme_changed(self, _resolved) -> None:
+        self._render_chart(self._last_top_skills)
+
+    def _make_kpi_card(self, title: str) -> tuple[FluentCard, QLabel]:
+        card = FluentCard(padding=SPACE_M, spacing=SPACE_XS)
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(4)
         lbl_t = QLabel(title)
-        lbl_t.setObjectName("kpiLabel")
+        set_fluent_property(lbl_t, "fluentTextRole", "caption")
         lbl_v = QLabel("0")
-        lbl_v.setObjectName("kpiValue")
+        set_fluent_property(lbl_v, "fluentTextRole", "title")
         lbl_v.setWordWrap(True)
-        layout.addWidget(lbl_t)
-        layout.addWidget(lbl_v)
+        card.content_layout.addWidget(lbl_t)
+        card.content_layout.addWidget(lbl_v)
         return card, lbl_v
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(10)
+        root.setContentsMargins(SPACE_M, SPACE_M_NUDGE, SPACE_M, SPACE_M_NUDGE)
+        root.setSpacing(SPACE_M_NUDGE)
 
         # Wrapping Filter Bar
         filter_frame = QFrame()
-        filter_frame.setObjectName("filterBar")
+        set_fluent_property(filter_frame, "fluentRole", "panel")
         filter_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        bar = FlowLayout(filter_frame, margin=8, h_spacing=12, v_spacing=8)
+        bar = FlowLayout(filter_frame, margin=SPACE_S, h_spacing=SPACE_M, v_spacing=SPACE_S)
 
         self.cmb_source = QComboBox()
         self.cmb_source.addItem("Tất cả")
@@ -104,11 +123,12 @@ class StatsWidget(QWidget):
         bar.addWidget(make_labeled_field("Thời gian:", self.cmb_days))
 
         self.btn_refresh = QPushButton("Làm mới")
+        set_fluent_property(self.btn_refresh, "fluentAppearance", "secondary")
         self.btn_refresh.clicked.connect(self.refresh_stats)
         bar.addWidget(self.btn_refresh)
 
         self.btn_export = QPushButton("Xuất Excel")
-        self.btn_export.setObjectName("primaryButton")
+        set_fluent_property(self.btn_export, "fluentAppearance", "primary")
         self.btn_export.clicked.connect(self.export_current_jobs)
         bar.addWidget(self.btn_export)
 
@@ -118,8 +138,8 @@ class StatsWidget(QWidget):
         self.kpi_container = QWidget()
         self.kpi_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.kpi_grid = QGridLayout(self.kpi_container)
-        self.kpi_grid.setContentsMargins(0, 0, 0, 0)
-        self.kpi_grid.setSpacing(10)
+        self.kpi_grid.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
+        self.kpi_grid.setSpacing(SPACE_M_NUDGE)
 
         c1, self.lbl_kpi_total = self._make_kpi_card("Tổng job TP.HCM")
         c2, self.lbl_kpi_top_skill = self._make_kpi_card("Kỹ năng hot #1")
@@ -130,7 +150,7 @@ class StatsWidget(QWidget):
         root.addWidget(self.kpi_container)
 
         hint = QLabel("Mẹo: Click vào cột kỹ năng trên biểu đồ (hoặc double-click bảng) để lọc danh sách job theo kỹ năng đó.")
-        hint.setObjectName("statusText")
+        set_fluent_property(hint, "fluentTextRole", "caption")
         hint.setWordWrap(True)
         root.addWidget(hint)
 
@@ -200,6 +220,7 @@ class StatsWidget(QWidget):
         self.lbl_kpi_interview.setText(str(stats["interview_count"]))
 
         top_skills = stats["top_skills"]
+        self._last_top_skills = top_skills
         if top_skills:
             self.lbl_kpi_top_skill.setText(f"{top_skills[0]['skill']} ({top_skills[0]['pct']}%)")
         else:
@@ -216,12 +237,21 @@ class StatsWidget(QWidget):
             self.table_skills.setItem(r, 2, QTableWidgetItem(f"{item['pct']}%"))
 
     def _render_chart(self, top_skills: list[dict[str, Any]]) -> None:
+        aliases = self._aliases()
+        bg = aliases["card_background"]
+        fg = aliases["text_primary"]
+        fg_muted = aliases["text_secondary"]
+        bar_color = aliases["brand_background"]
+        border_color = aliases["border_subtle"]
+
         self.figure.clear()
+        self.figure.patch.set_facecolor(bg)
         self._bar_skill_map.clear()
         ax = self.figure.add_subplot(111)
+        ax.set_facecolor(bg)
 
         if not top_skills:
-            ax.text(0.5, 0.5, "Chưa có dữ liệu kỹ năng cho bộ lọc này.", ha="center", va="center", color="#4A5568")
+            ax.text(0.5, 0.5, "Chưa có dữ liệu kỹ năng cho bộ lọc này.", ha="center", va="center", color=fg_muted)
             ax.axis("off")
             self.canvas.draw()
             return
@@ -231,7 +261,7 @@ class StatsWidget(QWidget):
         counts = [item["count"] for item in ordered]
         pcts = [item["pct"] for item in ordered]
 
-        bars = ax.barh(labels, counts, color="#1F4E78", picker=True)
+        bars = ax.barh(labels, counts, color=bar_color, picker=True)
         for bar, item, pct in zip(bars, ordered, pcts):
             self._bar_skill_map[bar] = item["skill"]
             ax.text(
@@ -240,14 +270,17 @@ class StatsWidget(QWidget):
                 f"{item['count']} ({pct}%)",
                 va="center",
                 fontsize=9,
-                color="#1A202C",
+                color=fg,
             )
 
         role_title = self.cmb_role.currentText()
-        ax.set_title(f"Top kỹ năng được yêu cầu nhiều nhất — {role_title}", fontsize=11, fontweight="bold", color="#1A202C")
-        ax.set_xlabel("Số lượng job")
+        ax.set_title(f"Top kỹ năng được yêu cầu nhiều nhất — {role_title}", fontsize=11, fontweight="bold", color=fg)
+        ax.set_xlabel("Số lượng job", color=fg_muted)
+        ax.tick_params(colors=fg)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
+        ax.spines["bottom"].set_color(border_color)
+        ax.spines["left"].set_color(border_color)
         ax.set_xlim(0, max(counts) * 1.28 if counts else 1)
         self.figure.tight_layout()
         self.canvas.draw()

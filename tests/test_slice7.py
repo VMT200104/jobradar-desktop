@@ -41,10 +41,9 @@ def test_run_daily_scan_reads_settings_and_invokes_scanner():
     assert kwargs["max_pages"] == 1
 
 
-def test_theme_qss_loads_in_main_window():
-    QApplication.instance() or QApplication([])
-    qss = Path("ui/theme.qss")
-    assert qss.exists()
+def test_fluent_theme_qss_loads_on_qapplication():
+    app = QApplication.instance() or QApplication([])
+    assert Path("ui/fluent/fluent.qss.in").exists()
 
     fake_db = MagicMock()
     fake_db.config = DBConfig()
@@ -52,5 +51,6 @@ def test_theme_qss_loads_in_main_window():
     fake_db.get_all_settings.return_value = {}
 
     win = MainWindow(db=fake_db, auto_load=False)
-    assert "#1F4E78" in win.styleSheet()
+    assert len(app.styleSheet()) > 10000
+    assert win.styleSheet() == ""  # Single generated application QSS, no local window override
     win.close()

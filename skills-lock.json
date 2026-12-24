@@ -7,6 +7,12 @@
       "skillPath": "frameworks/pyqt/testing/SKILL.md",
       "computedHash": "ce5d6d73b30138613c529679e7800a437373286b86d316287a16adca5184f354"
     },
+    "pyside6-fluent-ui": {
+      "source": "ejacques11/pyside6-fluent-ui",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/pyside6-fluent-ui/SKILL.md",
+      "computedHash": "3c17e045f2a923cd4d5976e2f363cc2d3f49079c8d138e5843c9c25e20871e88"
+    },
     "qt-ui-design": {
       "source": "theqtcompanyrnd/agent-skills",
       "sourceType": "github",
