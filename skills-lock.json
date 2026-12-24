@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "pyqt-testing": {
+      "source": "codeatcode/oss-ai-skills",
+      "sourceType": "github",
+      "skillPath": "frameworks/pyqt/testing/SKILL.md",
+      "computedHash": "ce5d6d73b30138613c529679e7800a437373286b86d316287a16adca5184f354"
+    },
+    "qt-ui-design": {
+      "source": "theqtcompanyrnd/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/qt-ui-design/SKILL.md",
+      "computedHash": "afbb651aad823b69104b4f6afb0c47f05028c3898ba301bcfa6a8d64e072feb6"
+    }
+  }
+}
