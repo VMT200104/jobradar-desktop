@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.applications import ApplicationManager
 from core.db import DatabaseConnectionError, JobRadarDB
 from ui.job_list import JobListWidget
 
@@ -28,6 +29,7 @@ class MainWindow(QMainWindow):
     def __init__(self, db: Optional[JobRadarDB] = None, auto_load: bool = True) -> None:
         super().__init__()
         self.db = db or JobRadarDB()
+        self.app_manager = ApplicationManager(self.db)
         self.setWindowTitle("JobRadar — Quét & Thống kê Job IT TP.HCM")
         self.resize(1360, 820)
 
@@ -80,6 +82,8 @@ class MainWindow(QMainWindow):
         # Stacked content pages
         self.stack = QStackedWidget()
         self.job_list_page = JobListWidget(self.db)
+        self.job_list_page.application_toggled.connect(self._on_application_toggled)
+        self.job_list_page.application_saved.connect(self._on_application_saved)
         self.stats_placeholder = QLabel("Màn hình Thống kê sẽ được kích hoạt ở Slice 5.")
         self.stats_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.settings_placeholder = QLabel("Màn hình Cài đặt sẽ được kích hoạt ở Slice 6.")
@@ -110,3 +114,18 @@ class MainWindow(QMainWindow):
             self.job_list_page.refresh_jobs()
         except DatabaseConnectionError as exc:
             QMessageBox.warning(self, "Chưa kết nối được MySQL", str(exc))
+
+    def _on_application_toggled(self, job_id: int, is_applied: bool) -> None:
+        try:
+            self.app_manager.toggle_applied(job_id, is_applied)
+            self.job_list_page.refresh_jobs()
+        except Exception as exc:
+            QMessageBox.critical(self, "Lỗi cập nhật trạng thái", str(exc))
+
+    def _on_application_saved(self, job_id: int, is_applied: bool, status: str, notes: str) -> None:
+        try:
+            self.app_manager.save_application(job_id, is_applied, status, notes)
+            self.job_list_page.refresh_jobs()
+            self.job_list_page.lbl_status.setText("Đã lưu thông tin ứng tuyển.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Lỗi lưu ứng tuyển", str(exc))
