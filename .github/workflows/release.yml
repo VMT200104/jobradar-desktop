@@ -1,0 +1,61 @@
+name: Release Windows Desktop App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build JobRadar.exe
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean JobRadar.spec
+          Copy-Item ".env.example" "dist\JobRadar\.env.example" -Force
+          @"
+          JobRadar — Hướng dẫn chạy nhanh (Windows)
+          =========================================
+          1. Cài và bật MySQL Server 8.0 trên máy (localhost:3306).
+          2. Sao chép file .env.example thành .env và điền MYSQL_USER, MYSQL_PASSWORD của bạn.
+          3. Double-click JobRadar.exe để mở ứng dụng (DB jobradar và 6 bảng sẽ tự tạo lần đầu).
+          4. Phím tắt nhanh: Ctrl+T (chuyển Sáng/Tối), Ctrl+F (tìm kiếm), Ctrl+1/2/3 (chuyển tab).
+          "@ | Set-Content -Path "dist\JobRadar\HUONG_DAN_CHAY.txt" -Encoding UTF8
+
+      - name: Package JobRadar-win64.zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\JobRadar\*" -DestinationPath "dist\JobRadar-win64.zip" -CompressionLevel Optimal
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: JobRadar ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }} (Windows)
+          generate_release_notes: true
+          files: |
+            dist/JobRadar-win64.zip
