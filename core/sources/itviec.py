@@ -99,9 +99,20 @@ class ITviecCrawler(BaseJobSource):
             return
         from playwright.sync_api import sync_playwright
 
-        self._log("[ITviec] Khởi động trình duyệt Playwright (chế độ hiển thị)...")
+        self._log("[ITviec] Khởi động trình duyệt (ưu tiên Microsoft Edge/Chrome sẵn có trên Windows)...")
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(headless=False)
+        self._browser = None
+        for channel in ("msedge", "chrome", None):
+            try:
+                kwargs = {"headless": False}
+                if channel:
+                    kwargs["channel"] = channel
+                self._browser = self._pw.chromium.launch(**kwargs)
+                break
+            except Exception:
+                continue
+        if self._browser is None:
+            raise RuntimeError("Không tìm thấy Microsoft Edge/Chrome hoặc Chromium để chạy fallback.")
         context = self._browser.new_context(
             user_agent=DEFAULT_HEADERS["User-Agent"],
             locale="en-US",

@@ -1,9 +1,14 @@
-"""MySQL 8.0 database layer for JobRadar (pure PyMySQL + python-dotenv, NO ORM)."""
+"""Dual-DB layer for JobRadar: MySQL 8.0 (PyMySQL) when configured via .env,
+with automatic zero-setup SQLite fallback when running on a machine without .env.
+Pure SQL only (no ORM).
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import sqlite3
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,32 +22,68 @@ from pymysql.cursors import DictCursor
 
 
 class DatabaseConnectionError(RuntimeError):
-    """Raised when JobRadar cannot connect to the local MySQL 8.0 server."""
+    """Raised when JobRadar cannot connect to the configured database."""
+
+
+def _default_sqlite_path() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "data" / "jobradar.db"
+    return Path("data") / "jobradar.db"
 
 
 @dataclass(frozen=True)
 class DBConfig:
+    backend: str = "mysql"  # "mysql" | "sqlite"
     host: str = "127.0.0.1"
     port: int = 3306
     user: str = "root"
     password: str = ""
     database: str = "jobradar"
+    sqlite_path: str = ""
+
+    @property
+    def display_label(self) -> str:
+        if self.backend == "sqlite":
+            return f"SQLite: {Path(self.sqlite_path or _default_sqlite_path()).name}"
+        return f"MySQL: {self.database}"
 
     @classmethod
     def from_env(cls, env_path: Optional[str] = None) -> "DBConfig":
+        env_found = False
         if env_path is not None:
-            load_dotenv(dotenv_path=env_path, override=False)
+            p = Path(env_path)
+            env_found = p.exists()
+            load_dotenv(dotenv_path=p if env_found else None, override=False)
         elif getattr(sys, "frozen", False):
             exe_env = Path(sys.executable).resolve().parent / ".env"
-            load_dotenv(dotenv_path=exe_env if exe_env.exists() else None, override=False)
+            env_found = exe_env.exists()
+            if env_found:
+                load_dotenv(dotenv_path=exe_env, override=False)
         else:
-            load_dotenv(override=False)
+            cwd_env = Path(".env")
+            env_found = cwd_env.exists()
+            if env_found:
+                load_dotenv(dotenv_path=cwd_env, override=False)
+
+        explicit_backend = os.getenv("DB_BACKEND", "").strip().lower()
+        has_mysql_env = bool(os.getenv("MYSQL_PASSWORD") or os.getenv("MYSQL_HOST"))
+
+        if explicit_backend in ("mysql", "sqlite"):
+            backend = explicit_backend
+        elif env_found or has_mysql_env:
+            backend = "mysql"
+        else:
+            backend = "sqlite"
+
+        sqlite_path = os.getenv("SQLITE_PATH", "").strip() or str(_default_sqlite_path())
         return cls(
+            backend=backend,
             host=os.getenv("MYSQL_HOST", "127.0.0.1").strip() or "127.0.0.1",
             port=int(os.getenv("MYSQL_PORT", "3306").strip() or "3306"),
             user=os.getenv("MYSQL_USER", "root").strip() or "root",
             password=os.getenv("MYSQL_PASSWORD", ""),
             database=os.getenv("MYSQL_DATABASE", "jobradar").strip() or "jobradar",
+            sqlite_path=sqlite_path,
         )
 
 
@@ -75,7 +116,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         scanned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_jobs_filter (role, is_hcmc, work_mode, scanned_at),
         INDEX idx_jobs_dedup (dedup_key)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS job_source_links (
@@ -87,7 +128,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_links_job_id (job_id),
         CONSTRAINT fk_links_job FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS applications (
@@ -100,7 +141,7 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         follow_up_date DATE NULL,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         CONSTRAINT fk_app_job FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS application_history (
@@ -112,13 +153,13 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_hist_app_id (application_id),
         CONSTRAINT fk_hist_app FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS settings (
         setting_key VARCHAR(64) PRIMARY KEY,
         setting_value TEXT
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS scan_logs (
@@ -132,9 +173,180 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         total_new INT NOT NULL DEFAULT 0,
         status VARCHAR(32) NOT NULL DEFAULT 'running',
         error_message TEXT
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci
     """,
 )
+
+SQLITE_SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL,
+        sources_json TEXT NOT NULL,
+        dedup_key TEXT NOT NULL,
+        external_id TEXT DEFAULT '',
+        url TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        company TEXT NOT NULL,
+        role TEXT NOT NULL,
+        location_raw TEXT DEFAULT '',
+        is_hcmc INTEGER NOT NULL DEFAULT 1,
+        district TEXT DEFAULT '',
+        work_mode TEXT DEFAULT '',
+        level TEXT DEFAULT '',
+        experience_summary TEXT DEFAULT '',
+        salary_min INTEGER NULL,
+        salary_max INTEGER NULL,
+        salary_raw TEXT DEFAULT '',
+        posted_raw TEXT DEFAULT '',
+        description TEXT DEFAULT '',
+        requirements TEXT DEFAULT '',
+        skills_json TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        scanned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_jobs_filter ON jobs (role, is_hcmc, work_mode, scanned_at)",
+    "CREATE INDEX IF NOT EXISTS idx_jobs_dedup ON jobs (dedup_key)",
+    """
+    CREATE TABLE IF NOT EXISTS job_source_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        url TEXT NOT NULL UNIQUE,
+        first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_links_job_id ON job_source_links (job_id)",
+    """
+    CREATE TABLE IF NOT EXISTS applications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL UNIQUE,
+        is_applied INTEGER NOT NULL DEFAULT 0,
+        applied_at TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'saved',
+        notes TEXT DEFAULT '',
+        follow_up_date TEXT NULL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS application_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER NOT NULL,
+        old_status TEXT DEFAULT '',
+        new_status TEXT NOT NULL,
+        note TEXT DEFAULT '',
+        changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_hist_app_id ON application_history (application_id)",
+    """
+    CREATE TABLE IF NOT EXISTS settings (
+        setting_key TEXT PRIMARY KEY,
+        setting_value TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS scan_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TEXT NULL,
+        sources_json TEXT NOT NULL,
+        roles_json TEXT NOT NULL,
+        pages_scanned INTEGER NOT NULL DEFAULT 0,
+        total_found INTEGER NOT NULL DEFAULT 0,
+        total_new INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'running',
+        error_message TEXT DEFAULT ''
+    )
+    """,
+)
+
+
+def _translate_sql_for_sqlite(sql: str, params: Any) -> tuple[str, list[Any]]:
+    """Adapt standard PyMySQL %s queries cleanly for sqlite3."""
+    s = sql
+    s = re.sub(r"\bINSERT\s+IGNORE\s+INTO\b", "INSERT OR IGNORE INTO", s, flags=re.IGNORECASE)
+    s = re.sub(
+        r"ON\s+DUPLICATE\s+KEY\s+UPDATE\s+setting_value\s*=\s*VALUES\(setting_value\)",
+        "ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"CAST\(j\.skills_json\s+AS\s+CHAR\)", "j.skills_json", s, flags=re.IGNORECASE)
+
+    param_list: list[Any] = []
+    if params is not None:
+        raw_list = list(params) if isinstance(params, (list, tuple)) else [params]
+        for v in raw_list:
+            if isinstance(v, datetime):
+                param_list.append(v.strftime("%Y-%m-%d %H:%M:%S"))
+            else:
+                param_list.append(v)
+
+    # Convert JSON_CONTAINS(j.sources_json, %s) -> j.sources_json LIKE %s with wildcard
+    if "JSON_CONTAINS(j.sources_json, %s)" in s:
+        # Find the parameter index corresponding to JSON_CONTAINS
+        prefix = s.split("JSON_CONTAINS(j.sources_json, %s)")[0]
+        p_idx = prefix.count("%s")
+        s = s.replace("JSON_CONTAINS(j.sources_json, %s)", "j.sources_json LIKE %s")
+        if 0 <= p_idx < len(param_list):
+            param_list[p_idx] = f"%{param_list[p_idx]}%"
+
+    s = s.replace("%s", "?")
+    return s, param_list
+
+
+class _SQLiteCursorWrapper:
+    def __init__(self, raw_cursor: sqlite3.Cursor) -> None:
+        self._cur = raw_cursor
+
+    @property
+    def lastrowid(self) -> int:
+        return int(self._cur.lastrowid or 0)
+
+    def execute(self, sql: str, params: Any = None) -> "_SQLiteCursorWrapper":
+        translated, clean_params = _translate_sql_for_sqlite(sql, params)
+        if clean_params:
+            self._cur.execute(translated, clean_params)
+        else:
+            self._cur.execute(translated)
+        return self
+
+    def fetchone(self) -> Optional[dict[str, Any]]:
+        row = self._cur.fetchone()
+        return dict(row) if row is not None else None
+
+    def fetchall(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._cur.fetchall()]
+
+    def __enter__(self) -> "_SQLiteCursorWrapper":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self._cur.close()
+
+
+class _SQLiteConnectionWrapper:
+    def __init__(self, raw_conn: sqlite3.Connection) -> None:
+        self._conn = raw_conn
+
+    def cursor(self) -> _SQLiteCursorWrapper:
+        return _SQLiteCursorWrapper(self._conn.cursor())
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
 
 
 def _decode_json_list(val: Any) -> list[str]:
@@ -154,12 +366,20 @@ def _decode_json_list(val: Any) -> list[str]:
 
 
 class JobRadarDB:
-    """Pure-SQL MySQL 8.0 repository for JobRadar."""
+    """Pure-SQL Dual-DB repository (MySQL 8.0 when configured, SQLite zero-setup otherwise)."""
 
     def __init__(self, config: Optional[DBConfig] = None) -> None:
         self.config = config or DBConfig.from_env()
 
     def _connect(self, include_db: bool = True):
+        if self.config.backend == "sqlite":
+            db_path = Path(self.config.sqlite_path or _default_sqlite_path())
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(db_path), timeout=10)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            return _SQLiteConnectionWrapper(conn)
+
         kwargs: dict[str, Any] = {
             "host": self.config.host,
             "port": self.config.port,
@@ -178,7 +398,8 @@ class JobRadarDB:
             raise DatabaseConnectionError(
                 f"Không thể kết nối MySQL ({self.config.host}:{self.config.port}, "
                 f"db={self.config.database}, user={self.config.user}).\n"
-                f"Vui lòng kiểm tra MySQL80 service đang chạy và file .env đã điền đúng mật khẩu.\n"
+                f"Vui lòng kiểm tra MySQL80 service đang chạy và file .env đã điền đúng mật khẩu "
+                f"(hoặc xóa file .env để dùng SQLite cục bộ không cần cài MySQL).\n"
                 f"Chi tiết: {exc}"
             ) from exc
 
@@ -195,7 +416,14 @@ class JobRadarDB:
             conn.close()
 
     def init_schema(self) -> None:
-        """Create the database (utf8mb4) and all 6 InnoDB tables if they do not exist."""
+        """Create the database and all 6 tables for the active backend (MySQL or SQLite)."""
+        if self.config.backend == "sqlite":
+            with self.connection(include_db=True) as conn:
+                with conn.cursor() as cur:
+                    for stmt in SQLITE_SCHEMA_STATEMENTS:
+                        cur.execute(stmt)
+            return
+
         db_name = self.config.database.replace("`", "")
         with self.connection(include_db=False) as conn:
             with conn.cursor() as cur:
@@ -210,7 +438,6 @@ class JobRadarDB:
                     cur.execute(stmt)
 
     def get_known_urls(self, source: Optional[str] = None) -> set[str]:
-        """Return all URLs already stored in job_source_links for fast duplicate skipping."""
         with self.connection() as conn:
             with conn.cursor() as cur:
                 if source:
@@ -220,7 +447,6 @@ class JobRadarDB:
                 return {row["url"] for row in cur.fetchall()}
 
     def touch_source_url(self, url: str) -> bool:
-        """Update last_seen_at & scanned_at for an already-known URL without re-fetching details."""
         now = datetime.now()
         with self.connection() as conn:
             with conn.cursor() as cur:
@@ -243,10 +469,6 @@ class JobRadarDB:
                 return True
 
     def upsert_job(self, job: dict[str, Any]) -> tuple[int, bool]:
-        """Insert a new job or merge into an existing job by URL or cross-source dedup_key.
-
-        Returns (job_id, is_new).
-        """
         now = datetime.now()
         source = job["source"]
         url = job["url"]
@@ -255,7 +477,6 @@ class JobRadarDB:
 
         with self.connection() as conn:
             with conn.cursor() as cur:
-                # 1. Exact URL already exists in job_source_links
                 cur.execute("SELECT job_id FROM job_source_links WHERE url = %s LIMIT 1", (url,))
                 existing_link = cur.fetchone()
                 if existing_link:
@@ -267,7 +488,6 @@ class JobRadarDB:
                     cur.execute("UPDATE jobs SET scanned_at = %s WHERE id = %s", (now, job_id))
                     return job_id, False
 
-                # 2. Cross-source duplicate check via dedup_key
                 cur.execute(
                     "SELECT id, sources_json, description, requirements, salary_min, salary_max, salary_raw "
                     "FROM jobs WHERE dedup_key = %s LIMIT 1",
@@ -280,7 +500,6 @@ class JobRadarDB:
                     if source not in sources:
                         sources.append(source)
 
-                    # Keep richer description / requirements / visible salary
                     new_desc = job.get("description") or ""
                     old_desc = existing_job.get("description") or ""
                     best_desc = new_desc if len(new_desc) > len(old_desc) else old_desc
@@ -330,7 +549,6 @@ class JobRadarDB:
                     )
                     return job_id, False
 
-                # 3. Brand new job
                 sources_json = json.dumps(job.get("sources") or [source], ensure_ascii=False)
                 cur.execute(
                     """
@@ -393,11 +611,10 @@ class JobRadarDB:
         level: Optional[str] = None,
         work_mode: Optional[str] = None,
         skill_keyword: Optional[str] = None,
-        applied_filter: Optional[str] = None,  # "all" | "applied" | "not_applied"
+        applied_filter: Optional[str] = None,
         days: Optional[int] = None,
         hcmc_only: bool = True,
     ) -> list[dict[str, Any]]:
-        """Query jobs joined with application state using the 6 UI filters + time window."""
         clauses: list[str] = []
         params: list[Any] = []
 

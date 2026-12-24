@@ -134,11 +134,22 @@ class SettingsWidget(QWidget):
         root.addWidget(self.msg_saved)
 
         cfg = self.db.config
+        if cfg.backend == "sqlite":
+            db_title = "Database cục bộ (SQLite — không cần cài MySQL)"
+            db_msg = (
+                f"Đang lưu trực tiếp tại: {cfg.sqlite_path}. "
+                "Muốn chuyển sang MySQL 8.0, hãy tạo file .env từ .env.example cạnh JobRadar.exe."
+            )
+        else:
+            db_title = "Kết nối MySQL 8.0 (.env)"
+            db_msg = (
+                f"Host: {cfg.host}:{cfg.port} • Database: {cfg.database} • User: {cfg.user}. "
+                "Mật khẩu được bảo mật trong file .env (không hiển thị trên UI và không commit lên Git)."
+            )
         db_banner = FluentMessageBar(
-            f"Host: {cfg.host}:{cfg.port} • Database: {cfg.database} • User: {cfg.user}. "
-            "Mật khẩu được bảo mật trong file .env (không hiển thị trên UI và không commit lên Git).",
+            db_msg,
             severity="info",
-            title="Kết nối MySQL 8.0 (.env)",
+            title=db_title,
             dismissible=False,
         )
         root.addWidget(db_banner)

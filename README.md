@@ -12,11 +12,12 @@
 >
 > *(Hoặc xem tất cả phiên bản tại [GitHub Releases](https://github.com/VMT200104/jobradar-desktop/releases/latest))*
 
-### Hướng dẫn chạy sau khi tải về
+### Hướng dẫn chạy sau khi tải về (Không cần cài MySQL)
 1. Giải nén `JobRadar-win64.zip` vào một thư mục bất kỳ.
-2. Đảm bảo **MySQL Server 8.0** đang chạy trên máy (`localhost:3306`).
-3. Sao chép file `.env.example` thành `.env` và điền `MYSQL_USER`, `MYSQL_PASSWORD` của bạn.
-4. Double-click **`JobRadar.exe`** để khởi chạy *(database `jobradar` và 6 bảng sẽ tự động tạo trong lần mở đầu tiên)*.
+2. Double-click **`JobRadar.exe`** để khởi chạy ngay!
+   - **Mặc định (Zero-setup)**: App tự động dùng database **SQLite cục bộ (`data/jobradar.db`)** — không cần cài đặt thêm bất cứ phần mềm nào.
+   - *(Tùy chọn cho máy có MySQL 8.0)*: Copy `.env.example` → `.env` và điền thông tin MySQL để dùng MySQL 8.0.
+3. Nếu Windows SmartScreen hiện cảnh báo lần đầu mở (*"Windows protected your PC"*), bấm **More info → Run anyway** (chỉ cần 1 lần đầu).
 
 ---
 

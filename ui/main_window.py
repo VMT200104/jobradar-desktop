@@ -199,10 +199,10 @@ class MainWindow(QMainWindow):
         )
         self.fluent_status_bar.add_entry(
             "mysql",
-            f"MySQL: {self.db.config.database}",
+            str(self.db.config.display_label),
             alignment=StatusAlignment.LEFT,
             priority=5,
-            tooltip=f"MySQL {self.db.config.host}:{self.db.config.port}",
+            tooltip=f"Database đang dùng ({str(self.db.config.backend).upper()})",
         )
         self.fluent_status_bar.add_entry(
             "job_count",
@@ -337,10 +337,10 @@ class MainWindow(QMainWindow):
                     pass
             self.job_list_page.apply_default_settings(settings)
             self.job_list_page.refresh_jobs()
-            self.fluent_status_bar.update_entry("mysql", text=f"MySQL: {self.db.config.database}", severity="normal")
+            self.fluent_status_bar.update_entry("mysql", text=str(self.db.config.display_label), severity="normal")
         except DatabaseConnectionError as exc:
-            self.fluent_status_bar.update_entry("mysql", text="MySQL: Chưa kết nối", severity="danger")
-            QMessageBox.warning(self, "Chưa kết nối được MySQL", str(exc))
+            self.fluent_status_bar.update_entry("mysql", text="DB: Chưa kết nối", severity="danger")
+            QMessageBox.warning(self, "Chưa kết nối được Database", str(exc))
 
     def _on_application_toggled(self, job_id: int, is_applied: bool) -> None:
         try:
