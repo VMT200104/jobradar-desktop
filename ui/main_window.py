@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from core.applications import ApplicationManager
 from core.db import DatabaseConnectionError, JobRadarDB
 from ui.job_list import JobListWidget
+from ui.stats import StatsWidget
 
 
 class MainWindow(QMainWindow):
@@ -84,13 +85,16 @@ class MainWindow(QMainWindow):
         self.job_list_page = JobListWidget(self.db)
         self.job_list_page.application_toggled.connect(self._on_application_toggled)
         self.job_list_page.application_saved.connect(self._on_application_saved)
-        self.stats_placeholder = QLabel("Màn hình Thống kê sẽ được kích hoạt ở Slice 5.")
-        self.stats_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.stats_page = StatsWidget(self.db)
+        self.stats_page.skill_clicked.connect(self._on_stats_skill_drilldown)
+        self.job_list_page.data_changed.connect(self.stats_page.refresh_stats)
+
         self.settings_placeholder = QLabel("Màn hình Cài đặt sẽ được kích hoạt ở Slice 6.")
         self.settings_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.stack.addWidget(self.job_list_page)
-        self.stack.addWidget(self.stats_placeholder)
+        self.stack.addWidget(self.stats_page)
         self.stack.addWidget(self.settings_placeholder)
         main_layout.addWidget(self.stack, stretch=1)
 
@@ -105,6 +109,12 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         for i, btn in enumerate(self._nav_buttons):
             btn.setChecked(i == index)
+        if index == 1:
+            self.stats_page.refresh_stats()
+
+    def _on_stats_skill_drilldown(self, skill: str, role: str) -> None:
+        self.switch_page(0)
+        self.job_list_page.apply_skill_drilldown(skill, role or None)
 
     def _init_database_and_load(self) -> None:
         try:
