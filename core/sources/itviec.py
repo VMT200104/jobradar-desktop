@@ -1,4 +1,4 @@
-"""ITviec job crawler module for JobRadar.
+"""ITviec job crawler plugin for JobRadar.
 
 Strategy:
 1. Try lightweight HTTP requests (requests + BeautifulSoup) first with polite delays.
@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import random
 import re
+import threading
 import time
-from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup, Tag
 
+from core.roles import get_itviec_slug
+from core.sources.base import BaseJobSource, JobItem, register_source
+
 BASE_URL = "https://itviec.com"
+MAX_ALL_PAGES_CAP = 20
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -39,32 +43,10 @@ BLOCK_MARKERS = (
 )
 
 
-@dataclass
-class JobItem:
-    source: str = "itviec"
-    slug: str = ""
-    title: str = ""
-    company: str = ""
-    location: str = ""
-    work_mode: str = ""
-    salary: str = ""
-    skills: list[str] = field(default_factory=list)
-    posted: str = ""
-    description: str = ""
-    requirements: str = ""
-    url: str = ""
-
-    def to_dict(self) -> dict:
-        data = asdict(self)
-        data["skills_str"] = ", ".join(self.skills)
-        return data
-
-
 def _clean_text(text: str) -> str:
     """Collapse excessive whitespace while preserving meaningful line breaks."""
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
-    cleaned = "\n".join(line for line in lines if line)
-    return cleaned.strip()
+    return "\n".join(line for line in lines if line).strip()
 
 
 def _clean_inline(text: str) -> str:
@@ -78,8 +60,12 @@ def _is_blocked_html(status_code: int, html: str) -> bool:
     return any(marker in lowered for marker in BLOCK_MARKERS)
 
 
-class ITviecCrawler:
-    """Crawler for ITviec job listings and detail pages."""
+@register_source
+class ITviecCrawler(BaseJobSource):
+    """Crawler plugin for ITviec job listings and detail pages."""
+
+    source_id = "itviec"
+    display_name = "ITviec"
 
     def __init__(
         self,
@@ -88,10 +74,12 @@ class ITviecCrawler:
         use_playwright_fallback: bool = True,
         on_progress: Optional[Callable[[str], None]] = None,
     ) -> None:
-        self.delay_range = delay_range
-        self.timeout = timeout
-        self.use_playwright_fallback = use_playwright_fallback
-        self.on_progress = on_progress or (lambda msg: print(msg))
+        super().__init__(
+            delay_range=delay_range,
+            timeout=timeout,
+            use_playwright_fallback=use_playwright_fallback,
+            on_progress=on_progress or (lambda msg: print(msg)),
+        )
         self.session = requests.Session()
         self.session.headers.update(DEFAULT_HEADERS)
         self._pw = None
@@ -99,11 +87,12 @@ class ITviecCrawler:
         self._page = None
         self._using_playwright = False
 
-    def _log(self, msg: str) -> None:
-        self.on_progress(msg)
-
-    def _sleep(self) -> None:
-        time.sleep(random.uniform(*self.delay_range))
+    def _sleep(self, cancel_event: Optional[threading.Event] = None) -> None:
+        delay = random.uniform(*self.delay_range)
+        if cancel_event is not None:
+            cancel_event.wait(delay)
+        else:
+            time.sleep(delay)
 
     def _ensure_playwright(self) -> None:
         if self._page is not None:
@@ -130,12 +119,6 @@ class ITviecCrawler:
         self._page = None
         self.session.close()
 
-    def __enter__(self) -> "ITviecCrawler":
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        self.close()
-
     def _fetch_via_playwright(self, url: str) -> str:
         self._ensure_playwright()
         assert self._page is not None
@@ -159,9 +142,7 @@ class ITviecCrawler:
                 resp = self.session.get(url, timeout=self.timeout)
                 if not _is_blocked_html(resp.status_code, resp.text):
                     return resp.text
-                self._log(
-                    f"[ITviec] HTTP bị chặn (status={resp.status_code}) tại {url}."
-                )
+                self._log(f"[ITviec] HTTP bị chặn (status={resp.status_code}) tại {url}.")
             except requests.RequestException as exc:
                 self._log(f"[ITviec] Lỗi HTTP tại {url}: {exc}")
 
@@ -200,28 +181,23 @@ class ITviecCrawler:
                     raw_href = link_el["href"].split("?")[0]
                     job_url = urljoin(BASE_URL, raw_href)
 
-            # Company name
             company_el = card.select_one("a[href*='/companies/']:not(:has(img))")
             if not company_el:
-                # Fallback: pick second company link with text
                 for a in card.select("a[href*='/companies/']"):
                     if _clean_inline(a.get_text()):
                         company_el = a
                         break
             company = _clean_inline(company_el.get_text()) if company_el else ""
 
-            # Salary
             salary_el = card.select_one(".salary, a.sign-in-view-salary, a[href*='/sign_in']")
             salary = _clean_inline(salary_el.get_text()) if salary_el else ""
 
-            # Skills
             skills = [
                 _clean_inline(a.get_text())
                 for a in card.select("a[href*='click_source=Skill']")
                 if _clean_inline(a.get_text())
             ]
 
-            # Posted time
             posted = ""
             for span in card.select("span"):
                 txt = _clean_inline(span.get_text())
@@ -231,6 +207,7 @@ class ITviecCrawler:
 
             jobs.append(
                 JobItem(
+                    source=self.source_id,
                     slug=slug,
                     title=title,
                     company=company,
@@ -252,7 +229,6 @@ class ITviecCrawler:
                 continue
             h2_text = _clean_inline(h2.get_text()).lower()
             if any(kw in h2_text for kw in heading_keywords):
-                # Clone-free extraction: collect text excluding the main section title
                 parts: list[str] = []
                 for child in para.children:
                     if child is h2:
@@ -269,7 +245,6 @@ class ITviecCrawler:
     def parse_job_detail(self, html: str, base_job: JobItem) -> JobItem:
         soup = BeautifulSoup(html, "lxml")
 
-        # Header info: title, company, salary
         hdr = soup.select_one(".job-header-info")
         if hdr:
             h1 = hdr.select_one("h1")
@@ -284,10 +259,8 @@ class ITviecCrawler:
             if sal and _clean_inline(sal.get_text()):
                 base_job.salary = _clean_inline(sal.get_text())
 
-        # Metadata block (location, work mode, posted, skills)
         info = soup.select_one("div.job-show-info")
         if info:
-            # Locations (rows containing #map-pin icon)
             locations: list[str] = []
             for use_el in info.select("use[href*='#map-pin']"):
                 row = use_el.find_parent("div")
@@ -300,7 +273,6 @@ class ITviecCrawler:
             if locations:
                 base_job.location = " | ".join(locations)
 
-            # Work mode & Posted time
             for item in info.select("div.preview-header-item"):
                 if item.select_one("use[href*='#map-pin']") is not None:
                     continue
@@ -316,14 +288,12 @@ class ITviecCrawler:
                 elif not base_job.work_mode and val not in locations:
                     base_job.work_mode = val
 
-            # Skills tags
             detail_skills = [
                 _clean_inline(a.get_text())
                 for a in info.select("a.itag, a[href*='click_source=Skill']")
                 if _clean_inline(a.get_text())
             ]
             if detail_skills:
-                # Preserve order, deduplicate
                 seen: set[str] = set()
                 deduped: list[str] = []
                 for s in detail_skills:
@@ -332,7 +302,6 @@ class ITviecCrawler:
                         deduped.append(s)
                 base_job.skills = deduped
 
-        # Job description & Requirements
         job_content = soup.select_one("section.job-content")
         base_job.description = self._extract_section_text(
             job_content, ("job description", "mô tả công việc")
@@ -343,6 +312,33 @@ class ITviecCrawler:
 
         return base_job
 
+    def _has_next_page(self, html: str, current_page: int) -> bool:
+        soup = BeautifulSoup(html, "lxml")
+        next_link = soup.select_one("a[rel='next'], nav.pagination .next a, a.next_page")
+        if next_link:
+            return True
+        return soup.select_one(f"a[href*='page={current_page + 1}']") is not None
+
+    def crawl_role(
+        self,
+        role_name: str,
+        max_pages: Optional[int] = None,
+        known_urls: Optional[set[str]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        on_known_url: Optional[Callable[[str], None]] = None,
+        fetch_details: bool = True,
+    ) -> tuple[list[JobItem], int]:
+        role_slug = get_itviec_slug(role_name)
+        return self._crawl_slug(
+            role_slug=role_slug,
+            location_slug="ho-chi-minh-hcm",
+            max_pages=max_pages,
+            known_urls=known_urls or set(),
+            cancel_event=cancel_event,
+            on_known_url=on_known_url,
+            fetch_details=fetch_details,
+        )
+
     def crawl_jobs(
         self,
         role_slug: str = "qa-qc",
@@ -350,18 +346,46 @@ class ITviecCrawler:
         max_pages: int = 1,
         fetch_details: bool = True,
     ) -> list[JobItem]:
-        all_jobs: list[JobItem] = []
-        seen_urls: set[str] = set()
+        """Backward-compatible helper used by test_crawl_itviec.py."""
+        jobs, _ = self._crawl_slug(
+            role_slug=role_slug,
+            location_slug=location_slug,
+            max_pages=max_pages,
+            known_urls=set(),
+            cancel_event=None,
+            on_known_url=None,
+            fetch_details=fetch_details,
+        )
+        return jobs
 
-        for page in range(1, max_pages + 1):
+    def _crawl_slug(
+        self,
+        role_slug: str,
+        location_slug: str,
+        max_pages: Optional[int],
+        known_urls: set[str],
+        cancel_event: Optional[threading.Event],
+        on_known_url: Optional[Callable[[str], None]],
+        fetch_details: bool,
+    ) -> tuple[list[JobItem], int]:
+        page_limit = max_pages if (max_pages is not None and max_pages > 0) else MAX_ALL_PAGES_CAP
+        new_jobs: list[JobItem] = []
+        seen_urls: set[str] = set()
+        pages_scanned = 0
+
+        for page in range(1, page_limit + 1):
+            if cancel_event and cancel_event.is_set():
+                self._log("[ITviec] Đã nhận lệnh hủy quét.")
+                break
+
             search_url = self.build_search_url(role_slug, location_slug, page)
-            self._log(f"[ITviec] Đang tải trang danh sách {page}: {search_url}")
+            self._log(f"[ITviec] Đang tải trang {page}: {search_url}")
             html = self._fetch_html(search_url)
+            pages_scanned += 1
             page_jobs = self.parse_listing_cards(html)
 
-            # If HTTP returned 200 but 0 cards (JS-rendered), try Playwright once
             if not page_jobs and not self._using_playwright and self.use_playwright_fallback:
-                self._log("[ITviec] Không tìm thấy job card qua HTTP, thử chuyển sang Playwright...")
+                self._log("[ITviec] Không thấy job card qua HTTP, thử chuyển sang Playwright...")
                 html = self._fetch_via_playwright(search_url)
                 page_jobs = self.parse_listing_cards(html)
 
@@ -369,24 +393,38 @@ class ITviecCrawler:
             if not page_jobs:
                 break
 
+            page_new_count = 0
             for job in page_jobs:
-                if job.url and job.url in seen_urls:
+                if not job.url or job.url in seen_urls:
                     continue
-                if job.url:
-                    seen_urls.add(job.url)
-                all_jobs.append(job)
+                seen_urls.add(job.url)
+                if job.url in known_urls:
+                    if on_known_url:
+                        on_known_url(job.url)
+                    continue
+                new_jobs.append(job)
+                page_new_count += 1
 
-        if fetch_details and all_jobs:
-            total = len(all_jobs)
-            for idx, job in enumerate(all_jobs, start=1):
-                if not job.url:
-                    continue
+            # Stop if this is the last page
+            if max_pages is None and not self._has_next_page(html, page):
+                break
+            if page < page_limit:
+                self._sleep(cancel_event)
+
+        if fetch_details and new_jobs:
+            total = len(new_jobs)
+            for idx, job in enumerate(new_jobs, start=1):
+                if cancel_event and cancel_event.is_set():
+                    self._log("[ITviec] Đã dừng lấy chi tiết theo lệnh hủy.")
+                    return new_jobs[: idx - 1], pages_scanned
                 self._log(f"[ITviec] ({idx}/{total}) Đang lấy chi tiết: {job.title}")
-                self._sleep()
+                self._sleep(cancel_event)
+                if cancel_event and cancel_event.is_set():
+                    return new_jobs[: idx - 1], pages_scanned
                 try:
                     detail_html = self._fetch_html(job.url)
                     self.parse_job_detail(detail_html, job)
                 except Exception as exc:
                     self._log(f"[ITviec] Cảnh báo lỗi khi lấy chi tiết {job.url}: {exc}")
 
-        return all_jobs
+        return new_jobs, pages_scanned
