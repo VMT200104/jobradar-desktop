@@ -27,18 +27,32 @@ def test_fluent_light_dark_high_contrast_and_live_updates():
     fake_db.get_all_settings.return_value = {}
 
     win = MainWindow(db=fake_db, theme_manager=mgr, auto_load=True)
+    assert not win.windowIcon().isNull()
+    assert not win.lbl_logo.pixmap().isNull()
+    assert win.btn_theme_toggle.text() == "Chế độ tối"
+
     win.job_list_page.table.selectRow(0)
     app.processEvents()
 
     light_brand = mgr.current_theme.aliases["brand_foreground"]
     assert light_brand in win.job_list_page.detail_panel.browser.toHtml().lower()
 
-    # Switch to Dark mode via Status Bar toggle -> HTML & Matplotlib update dynamically
-    win._cycle_theme_mode()
+    # Click Light/Dark toggle button -> switches directly to Dark mode & updates icon/text/HTML
+    win.btn_theme_toggle.click()
     assert mgr.mode == ThemeMode.DARK
+    assert win.btn_theme_toggle.text() == "Chế độ sáng"
     dark_brand = mgr.current_theme.aliases["brand_foreground"]
     assert dark_brand != light_brand
     assert dark_brand in win.job_list_page.detail_panel.browser.toHtml().lower()
+
+    # Click again -> switches right back to Light mode
+    win.btn_theme_toggle.click()
+    assert mgr.mode == ThemeMode.LIGHT
+    assert win.btn_theme_toggle.text() == "Chế độ tối"
+
+    # Switch to Dark mode via Status Bar toggle -> Matplotlib updates dynamically
+    win._cycle_theme_mode()
+    assert mgr.mode == ThemeMode.DARK
 
     # Verify Stats Matplotlib chart updates its facecolor to Dark card_background
     win.switch_page(1)

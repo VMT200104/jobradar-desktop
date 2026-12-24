@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Optional
 
+from PySide6.QtCore import QSize
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
     QFrame,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 from core.applications import ApplicationManager
 from core.db import DatabaseConnectionError, JobRadarDB
 from ui.fluent.metrics import (
+    ICON_SIZE_MEDIUM,
     SIDEBAR_MINIMUM_WIDTH,
     SPACE_L,
     SPACE_M,
@@ -34,6 +37,7 @@ from ui.fluent.status_bar import FluentStatusBar, StatusAlignment
 from ui.fluent.style import apply_accessible_identity, repolish, set_fluent_property
 from ui.fluent.theme import FluentThemeManager, ThemeMode
 from ui.fluent_setup import get_theme_manager
+from ui.icons import MOON_ICON_PATH, SUN_ICON_PATH, load_app_logo_icon, load_app_logo_pixmap, load_tinted_svg_icon
 from ui.job_list import JobListWidget
 from ui.settings import SettingsWidget
 from ui.stats import StatsWidget
@@ -66,6 +70,7 @@ class MainWindow(QMainWindow):
         self.app_manager = ApplicationManager(self.db)
 
         self.setWindowTitle("JobRadar — Quét & Thống kê Job IT TP.HCM")
+        self.setWindowIcon(load_app_logo_icon())
         self.setMinimumSize(680, 540)
         self.resize(1360, 820)
 
@@ -102,8 +107,19 @@ class MainWindow(QMainWindow):
         self.nav_layout.setSpacing(SPACE_S)
 
         brand_box = QWidget()
-        brand_layout = QVBoxLayout(brand_box)
-        brand_layout.setContentsMargins(SPACE_XS, SPACE_NONE, SPACE_XS, SPACE_NONE)
+        brand_row = QHBoxLayout(brand_box)
+        brand_row.setContentsMargins(SPACE_XS, SPACE_NONE, SPACE_XS, SPACE_NONE)
+        brand_row.setSpacing(SPACE_S)
+
+        self.lbl_logo = QLabel()
+        self.lbl_logo.setPixmap(load_app_logo_pixmap(32))
+        self.lbl_logo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        apply_accessible_identity(self.lbl_logo, name="JobRadar Logo")
+        brand_row.addWidget(self.lbl_logo)
+
+        brand_text = QWidget()
+        brand_layout = QVBoxLayout(brand_text)
+        brand_layout.setContentsMargins(SPACE_NONE, SPACE_NONE, SPACE_NONE, SPACE_NONE)
         brand_layout.setSpacing(SPACE_XXS)
 
         self.lbl_brand = QLabel("JobRadar")
@@ -113,6 +129,7 @@ class MainWindow(QMainWindow):
         self.lbl_subtitle = QLabel("IT Jobs • TP.HCM")
         set_fluent_property(self.lbl_subtitle, "fluentTextRole", "caption")
         brand_layout.addWidget(self.lbl_subtitle)
+        brand_row.addWidget(brand_text)
         self.nav_layout.addWidget(brand_box)
 
         self.btn_nav_jobs = QPushButton("Danh sách Job")
@@ -136,6 +153,18 @@ class MainWindow(QMainWindow):
             self._nav_buttons.append(btn)
 
         self.nav_layout.addStretch(1)
+
+        # Prominent Light/Dark theme toggle button (Sidebar bottom / Top Bar right)
+        self.btn_theme_toggle = QPushButton()
+        set_fluent_property(self.btn_theme_toggle, "fluentAppearance", "secondary")
+        self.btn_theme_toggle.setIconSize(QSize(ICON_SIZE_MEDIUM, ICON_SIZE_MEDIUM))
+        self.btn_theme_toggle.setMinimumHeight(36)
+        self.btn_theme_toggle.setToolTip("Chuyển nhanh chế độ Sáng / Tối (Ctrl+T)")
+        apply_accessible_identity(self.btn_theme_toggle, name="Chuyển chế độ Sáng hoặc Tối")
+        self.btn_theme_toggle.clicked.connect(self.toggle_light_dark)
+        self.nav_layout.addWidget(self.btn_theme_toggle)
+        self._refresh_theme_toggle_button()
+
         self.root_layout.addWidget(self.nav_frame)
 
         # Stacked content pages
@@ -198,7 +227,27 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+1"), self, activated=lambda: self.switch_page(0))
         QShortcut(QKeySequence("Ctrl+2"), self, activated=lambda: self.switch_page(1))
         QShortcut(QKeySequence("Ctrl+3"), self, activated=lambda: self.switch_page(2))
+        QShortcut(QKeySequence("Ctrl+T"), self, activated=self.toggle_light_dark)
         QShortcut(QKeySequence("F5"), self, activated=self._refresh_active_page)
+
+    def _is_effective_dark(self) -> bool:
+        return self.theme_manager.current_theme.name == "dark"
+
+    def toggle_light_dark(self) -> None:
+        """One-click toggle between Fluent Light and Fluent Dark modes."""
+        next_mode = ThemeMode.LIGHT if self._is_effective_dark() else ThemeMode.DARK
+        self.theme_manager.set_mode(next_mode)
+        self.settings_page.sync_theme_mode(next_mode.value)
+
+    def _refresh_theme_toggle_button(self) -> None:
+        is_dark = self._is_effective_dark()
+        fg = self.theme_manager.current_theme.aliases["text_primary"]
+        icon_path = SUN_ICON_PATH if is_dark else MOON_ICON_PATH
+        self.btn_theme_toggle.setIcon(load_tinted_svg_icon(icon_path, fg, size=ICON_SIZE_MEDIUM))
+        if self._is_compact_nav:
+            self.btn_theme_toggle.setText("Sáng" if is_dark else "Tối")
+        else:
+            self.btn_theme_toggle.setText("Chế độ sáng" if is_dark else "Chế độ tối")
 
     def _cycle_theme_mode(self) -> None:
         current = self.theme_manager.mode
@@ -208,6 +257,7 @@ class MainWindow(QMainWindow):
         self.settings_page.sync_theme_mode(next_mode.value)
 
     def _on_theme_changed(self, _resolved) -> None:
+        self._refresh_theme_toggle_button()
         self.fluent_status_bar.update_entry(
             "theme_toggle",
             text=_THEME_LABELS.get(self.theme_manager.mode, "Chủ đề"),
@@ -258,6 +308,7 @@ class MainWindow(QMainWindow):
             self.lbl_subtitle.setVisible(True)
 
         repolish(self.nav_frame)
+        self._refresh_theme_toggle_button()
 
     def switch_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
