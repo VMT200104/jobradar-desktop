@@ -1,0 +1,130 @@
+/* JobRadar Desktop Theme — Clean Modern Light Palette (PySide6 QSS) */
+
+QMainWindow, QWidget {
+    background-color: #F4F6F9;
+    color: #1A202C;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 13px;
+}
+
+/* Sidebar */
+QFrame#sidebar {
+    background-color: #FFFFFF;
+    border-right: 1px solid #E2E8F0;
+}
+
+QPushButton#navButton {
+    background-color: transparent;
+    color: #2D3748;
+    border: none;
+    border-radius: 6px;
+    text-align: left;
+    padding: 8px 14px;
+    font-weight: 600;
+}
+
+QPushButton#navButton:hover {
+    background-color: #EDF2F7;
+}
+
+QPushButton#navButton:checked {
+    background-color: #1F4E78;
+    color: #FFFFFF;
+}
+
+/* Cards & Bars */
+QFrame#scanBar, QFrame#filterBar, QFrame#kpiCard, QFrame#settingsCard, QFrame#applicationBox {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+}
+
+/* Buttons */
+QPushButton {
+    background-color: #FFFFFF;
+    color: #1A202C;
+    border: 1px solid #CBD5E0;
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    background-color: #EDF2F7;
+    border-color: #A0AEC0;
+}
+
+QPushButton:disabled {
+    background-color: #EDF2F7;
+    color: #A0AEC0;
+    border-color: #E2E8F0;
+}
+
+QPushButton#primaryButton {
+    background-color: #1F4E78;
+    color: #FFFFFF;
+    border: 1px solid #163A59;
+    font-weight: 600;
+}
+
+QPushButton#primaryButton:hover {
+    background-color: #2A6396;
+}
+
+QPushButton#primaryButton:disabled {
+    background-color: #90AECB;
+    border-color: #90AECB;
+    color: #F7FAFC;
+}
+
+/* Inputs */
+QComboBox, QLineEdit, QTextEdit, QTimeEdit {
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E0;
+    border-radius: 5px;
+    padding: 4px 8px;
+    color: #1A202C;
+}
+
+QComboBox:focus, QLineEdit:focus, QTextEdit:focus, QTimeEdit:focus {
+    border: 1.5px solid #1F4E78;
+}
+
+/* Tables */
+QTableWidget {
+    background-color: #FFFFFF;
+    alternate-background-color: #F7FAFC;
+    gridline-color: #E2E8F0;
+    border: 1px solid #E2E8F0;
+    border-radius: 6px;
+    selection-background-color: #D6E6F4;
+    selection-color: #1A202C;
+}
+
+QHeaderView::section {
+    background-color: #1F4E78;
+    color: #FFFFFF;
+    padding: 6px 8px;
+    border: none;
+    border-right: 1px solid #2A6396;
+    font-weight: 600;
+}
+
+/* Progress Bar */
+QProgressBar {
+    border: 1px solid #CBD5E0;
+    border-radius: 6px;
+    background-color: #EDF2F7;
+    text-align: center;
+}
+
+QProgressBar::chunk {
+    background-color: #1F4E78;
+    border-radius: 5px;
+}
+
+/* Splitter handle */
+QSplitter::handle {
+    background-color: #E2E8F0;
+    width: 3px;
+}
